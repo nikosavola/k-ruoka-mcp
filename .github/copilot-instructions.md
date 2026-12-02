@@ -29,7 +29,7 @@ for the full picture; this file is the subset relevant to reviewing a diff.
 
 ## Testing
 
-- `KrApi` (`browser/session.rs`) is the seam between the server and K-Ruoka. New logic
+- `KrApi` (`browser/session/mod.rs`) is the seam between the server and K-Ruoka. New logic
   should be reachable through `MockApi` (`tests/support/mod.rs`) rather than requiring a
   real browser; flag a PR that adds Chrome-dependent logic with no hermetic test path.
 - Recovery and readiness policy belongs in pure functions (`plan_recovery`,

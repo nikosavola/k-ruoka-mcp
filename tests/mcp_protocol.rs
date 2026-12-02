@@ -1171,7 +1171,7 @@ async fn missing_required_arguments_are_rejected_before_any_request() -> anyhow:
 /// mock sees exactly one call per request no matter what it returns. That is the
 /// right place for it -- relaunching a browser is not cart logic -- but it means the
 /// retry *routing* is not testable from here. The policy is unit-tested in
-/// `session.rs` (`plan_recovery`), and the navigation-time path has a live
+/// `browser/session` (`plan_recovery`), and the navigation-time path has a live
 /// live reproducer.
 ///
 /// What this does pin: nothing above the seam retries on its own, so a failure
