@@ -132,6 +132,8 @@ expected = sorted([
     "search_products",
     "search_stores",
     "get_personal_offers",
+    "get_order",
+    "list_orders",
     "set_default_store",
     "start_login",
     "login_status",

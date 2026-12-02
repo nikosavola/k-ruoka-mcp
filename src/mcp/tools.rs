@@ -14,11 +14,13 @@ use serde::Deserialize;
 use crate::browser::KrApi;
 use crate::browser::basket::Cart;
 use crate::browser::catalog::Catalog;
+use crate::browser::history::History;
 use crate::browser::offers::Offers;
 use crate::browser::session::ApiError;
 use crate::login_flow::{LoginFlow, LoginProgress};
 use crate::types::{
-    CartView, DEFAULT_UNIT, PersonalOffersView, ProductSearchView, StoreSearchView,
+    CartView, DEFAULT_UNIT, OrderListView, OrderSummaryView, OrderView, PersonalOffersView,
+    ProductSearchView, StoreSearchView,
 };
 
 /// Used on argument structs where the caller must always supply a store id.
@@ -92,6 +94,26 @@ pub struct SearchStoresArg {
     pub query: String,
     #[schemars(description = LIMIT_DESC)]
     pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListOrdersArg {
+    #[schemars(
+        description = "How many of the newest orders to skip. Defaults to 0. Pass \
+                              the previous page's nextOffset to page back."
+    )]
+    pub offset: Option<u32>,
+    #[schemars(description = LIMIT_DESC)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetOrderArg {
+    #[schemars(
+        description = "The orderId from list_orders. Omit it to get the newest \
+                              order."
+    )]
+    pub order_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -305,6 +327,10 @@ impl CartServer {
     fn offers(&self) -> Offers<'_> {
         Offers::new(&*self.api)
     }
+
+    fn history(&self) -> History<'_> {
+        History::new(&*self.api)
+    }
 }
 
 /// A tool failure the *model* is meant to read and act on.
@@ -477,6 +503,61 @@ impl CartServer {
             store_id,
             offers: offers.offers.into_iter().map(Into::into).collect(),
         }))
+    }
+
+    #[tool(
+        annotations(
+            title = "List past orders",
+            read_only_hint = true,
+            idempotent_hint = true
+        ),
+        description = "List the account's past web orders, newest first. Read-only. Each \
+                       entry has the order's date, status, store and total, but not its \
+                       items: pass its orderId to get_order for those. Every order seen so \
+                       far was a home delivery or pickup order."
+    )]
+    async fn list_orders(
+        &self,
+        Parameters(arg): Parameters<ListOrdersArg>,
+    ) -> Result<Json<OrderListView>, ToolFailure> {
+        let page = self
+            .history()
+            .list(arg.offset.unwrap_or(0), arg.limit)
+            .await
+            .map_err(to_tool_failure)?;
+        Ok(Json(OrderListView {
+            orders: page.data.iter().map(OrderSummaryView::from).collect(),
+            next_offset: page.next_offset,
+        }))
+    }
+
+    #[tool(
+        annotations(
+            title = "Read past order",
+            read_only_hint = true,
+            idempotent_hint = true
+        ),
+        description = "Read one past web order with its items. Read-only. Omit order_id \
+                       for the newest order, which may still be undelivered: check \
+                       status. To order something again, pass the item's ean, amount and \
+                       unit to add_to_cart, plus localStoreId when the item has one. Add \
+                       it to the order's storeId. For any other store, check the product \
+                       there with search_products first."
+    )]
+    async fn get_order(
+        &self,
+        Parameters(arg): Parameters<GetOrderArg>,
+    ) -> Result<Json<OrderView>, ToolFailure> {
+        let history = self.history();
+        let order = match arg.order_id {
+            Some(id) => history.order(&id).await.map_err(to_tool_failure)?,
+            None => history
+                .latest()
+                .await
+                .map_err(to_tool_failure)?
+                .ok_or_else(|| ToolFailure("This account has no past web orders.".to_string()))?,
+        };
+        Ok(Json(order.into()))
     }
 
     #[tool(
@@ -667,7 +748,9 @@ impl ServerHandler for CartServer {
              added by EAN barcode, which `search_products` returns -- search in Finnish, \
              since the catalogue is Finnish. `update_cart_item` and `remove_from_cart` \
              instead take a basket `itemId`, which only exists once an item is in the cart \
-             and is NOT the EAN -- get it from `get_cart`.\n\n\
+             and is NOT the EAN -- get it from `get_cart`. To reorder something \
+             the user bought before, find it with `list_orders` and `get_order`, then pass \
+             its EAN to `add_to_cart`.\n\n\
              If `auth_status` says the session is not signed in, the cart reachable is an \
              anonymous one rather than the user's. Call `start_login` and relay its \
              instructions verbatim, then poll `login_status`. Credentials are never \
