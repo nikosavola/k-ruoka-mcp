@@ -10,31 +10,31 @@
 [![Quality gate status](https://sonarcloud.io/api/project_badges/measure?project=nikosavola_k-ruoka-mcp&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=nikosavola_k-ruoka-mcp)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 &nbsp;&nbsp;&nbsp;
-[![en](https://img.shields.io/badge/lang-%F0%9F%87%AC%F0%9F%87%A7_en-red.svg)](./README.md)
-[![fi](https://img.shields.io/badge/lang-%F0%9F%87%AB%F0%9F%87%AE_fi-blue.svg)](./README.fi.md)
-[![sv](https://img.shields.io/badge/lang-%F0%9F%87%B8%F0%9F%87%AA_sv-yellow.svg)](./README.sv.md)
+[![en](https://img.shields.io/badge/lang-%F0%9F%87%AC%F0%9F%87%A7_en-red.svg)](https://github.com/nikosavola/k-ruoka-mcp/blob/main/README.md)
+[![fi](https://img.shields.io/badge/lang-%F0%9F%87%AB%F0%9F%87%AE_fi-blue.svg)](https://github.com/nikosavola/k-ruoka-mcp/blob/main/README.fi.md)
+[![sv](https://img.shields.io/badge/lang-%F0%9F%87%B8%F0%9F%87%AA_sv-yellow.svg)](https://github.com/nikosavola/k-ruoka-mcp/blob/main/README.sv.md)
 
-MCP-palvelin, joka hallinnoi yhden [K-Ruoka](https://www.k-ruoka.fi)-tilin ostoskoria:
-lukee korin, lisää tuotteita, muuttaa määriä, poistaa tuotteita ja tyhjentää korin.
 
-Kassalle siirtyminen on jätetty tarkoituksella pois. Mikään tässä ei voi tehdä tilausta
-eikä käyttää rahaa.
+MCP-palvelin, jonka avulla tekoälyavustaja hoitaa oman
+[K-Ruoka](https://www.k-ruoka.fi)-tilisi ostoskoria. Se voi hakea tuotteita, lukea korin, lisätä ja poistaa tuotteita, muuttaa
+määriä ja katsoa aiempia tilauksia.
+
+Kassatoimintoa ei ole. Mikään tässä ei voi tehdä tilausta eikä käyttää rahaa.
 
 > [!IMPORTANT]
-> Käytä harkiten ja vain omalla tililläsi. K-Ruokan sopimusehdot rajaavat palvelun
-> *asiakkaan omaan henkilökohtaiseen yksityiseen käyttöön*, ja Keskolla on oikeus
-> rajoittaa tai sulkea tili harkintansa mukaan. Riski on sinun. Lue
-> [käyttöehdot-osio](#käyttöehdot-käytä-harkiten) ensin.
+> Käytä vain omalla tililläsi. K-Ruoan sopimusehdot sallivat palvelun vain *asiakkaan
+> omaan henkilökohtaiseen yksityiseen käyttöön*, ja Kesko voi rajoittaa tai sulkea tilin
+> oman harkintansa mukaan. Riski on sinun. Lue ensin [käyttöehdot](#käyttöehdot).
 
 ## Miten tämä toimii
 
-K-Ruokalla ei ole julkista rajapintaa. Ostoskori on yksityisen `/kr-api/`-rajapinnan
-takana, joka tunnistautuu pelkillä selaimen evästeillä. Siksi palvelin ohjaa aitoa
-Chromea DevTools-protokollalla, pitää selainprofiilia levyllä ja tekee jokaisen kutsun
-`fetch()`-kutsuna ladatun sivun sisältä. Selain liittää evästeet itse.
+K-Ruoalla ei ole julkista rajapintaa. Ostoskori on yksityisen rajapinnan takana, joka
+hyväksyy vain selaimen evästeet. Siksi palvelin ohjaa aitoa Chromea DevTools-protokollalla,
+pitää selainprofiilia levyllä ja lähettää jokaisen kutsun `fetch()`-kutsuna ladatun sivun
+sisältä. Selain liittää evästeet itse.
 
-Sivusto on Cloudflaren takana. Läpi pääsemiseen riittää yksi asia: User-Agent, joka ei
-sisällä merkkijonoa `HeadlessChrome`. Ei stealth-lisäosia eikä haasteiden ratkomista.
+Sivusto on Cloudflaren takana. Läpi pääsee, kunhan User-Agentissa ei ole sanaa
+`HeadlessChrome`.
 
 ```mermaid
 flowchart LR
@@ -48,71 +48,89 @@ flowchart LR
     C <-->|"fetch() sivun sisältä"| E[K-Ruoka API<br>Cloudflare]
 ```
 
-## Vaatimukset
-
-- **Google Chrome** polussa `/usr/bin/google-chrome` (ohita: `K_RUOKA_CHROME`). Ei
-  valinnainen: evästeet ovat ainoa tunniste, jonka rajapinta hyväksyy.
-- `xvfb-run` vain `login`-komentoon näytöttömällä koneella.
-- Rust 1.88+ vain jos käännät itse.
-
 ## Asennus
 
-Julkaistu PyPI:hin valmiiksi käännettynä binäärinä, joten `uvx` hakee ja ajaa sen ilman
-Rust-työkaluja:
+Tarvitset Google Chromen. Palvelin etsii sitä alustan tavallisesta asennuspaikasta, ja
+`K_RUOKA_CHROME` kertoo muun polun.
 
-```bash
-uvx k-ruoka-mcp login    # kerran, käsin
+Helpoin tapa ajaa palvelinta on `uvx`, joka ei vaadi erillistä asennusta. PyPI-paketissa
+on valmiiksi käännetty ohjelma eikä lainkaan Python-koodia, joten Rustia ei tarvita.
+Palvelimen voi asentaa myös cargolla.
+
+```sh
+cargo binstall k-ruoka-mcp   # valmis binääri
+cargo install k-ruoka-mcp    # kääntää lähdekoodista, vaatii Rust 1.88:n tai uudemman
 ```
 
-PyPI on tässä pelkkä jakelukanava. Paketissa ei ole Python-koodia:
-[maturin](https://github.com/PyO3/maturin)in `bin`-sidonta asettaa käännetyn ohjelman
-suoraan ympäristön `bin/`-hakemistoon.
+Jokaisessa [GitHub-julkaisussa](https://github.com/nikosavola/k-ruoka-mcp/releases) on
+myös binäärit Linuxille, macOS:lle ja Windowsille sekä `SHA256SUMS`-tiedosto.
 
-Cargon kanssa myös crates.iosta, jos Rust-työkalut ovat jo koneella:
+<details>
+<summary>Docker</summary>
 
-```bash
-cargo install k-ruoka-mcp
+Kuva on `ghcr.io/nikosavola/k-ruoka-mcp`. Pidä kirjautuminen nimetyssä taltiossa, muuten
+jokainen ajo alkaa uloskirjautuneena. Kirjaudu kerran:
+
+```sh
+docker run -it --rm \
+  -v k-ruoka-profile:/home/k-ruoka/.local/share/k-ruoka-mcp \
+  -p 127.0.0.1:9222:9222 \
+  ghcr.io/nikosavola/k-ruoka-mcp login --port 9222
 ```
 
-Tai valmiina binäärinä ilman kääntämistä:
+Kontissa ei ole näyttöä, joten `login` tulostaa ikkunan sijaan `ssh`-komennon ja
+`chrome://inspect`-osoitteen. `ssh`-rivillä on kontin oma nimi. Vaihda tilalle
+Docker-isäntä tai `localhost`, jos Docker on omalla koneellasi.
 
-```bash
-cargo binstall k-ruoka-mcp
+Rekisteröi sitten palvelin samalla taltiolla:
+
+```json
+{
+  "mcpServers": {
+    "k-ruoka-cart": {
+      "command": "docker",
+      "args": [
+        "run", "-i", "--rm",
+        "-v", "k-ruoka-profile:/home/k-ruoka/.local/share/k-ruoka-mcp",
+        "ghcr.io/nikosavola/k-ruoka-mcp"
+      ]
+    }
+  }
+}
 ```
 
-Sama binääri löytyy myös käsin jokaisesta julkaisusta
-(`k-ruoka-mcp-<kohde>.tar.gz`, Windowsissa `.zip`), ja `SHA256SUMS` kattaa kaikki
-tiedostot.
+Julkaise debug-portti vain osoitteeseen `127.0.0.1`. Portissa ei ole salasanaa, joten kuka
+tahansa, joka yltää siihen, voi ohjata selainta. Jos haluat avustajan kirjaavan sinut
+sisään `start_login`illa, lisää yllä oleviin argumentteihin `-p 127.0.0.1:9222:9222`.
+Portin on oltava mukana alusta asti, koska käynnissä oleva kontti ei voi julkaista uutta
+porttia.
+
+`just docker-login` ja `just docker-serve` tekevät saman paikallisesti käännetyllä kuvalla.
+
+</details>
 
 ## Käyttöönotto
 
-### 1. Kirjaudu sisään kerran
+### 1. Kirjaudu sisään
 
-Joko terminaalissa:
+Aja `uvx k-ruoka-mcp login`. Tai rekisteröi palvelin ensin ja pyydä avustajaa kirjaamaan
+sinut sisään.
 
-```bash
-uvx k-ruoka-mcp login
-```
+Selain avautuu k-ruoka.fi-sivulle. Paina *Kirjaudu* ja kirjaudu kuten tavallisesti.
+Palvelin huomaa kirjautumisen ja sulkee selaimen. Se ei koskaan kirjoita eikä näe
+salasanaasi.
 
-Tai kun palvelin on rekisteröity (kohta 2), pyydä avustajaa kirjaamaan sinut sisään. Se
-avaa selaimen ja antaa ohjeet.
+Auki on kaksi välilehteä. Käytä sitä, jonka otsikko on *Tuotteet | K-Ruoka
+Verkkokauppa*. Toinen, jonka nimessä on `[k-ruoka-mcp] poller`, odottaa kirjautumista ja
+lataa välillä muita sivuja.
 
-Kummin päin tahansa selain avautuu k-ruoka.fi-sivulle. Paina *Kirjaudu*, kirjaudu
-normaalisti, ja siinä se: kirjautuminen huomataan itsestään ja selain sulkeutuu. Tunnuksia
-ei automatisoida eikä tämä ohjelma näe niitä.
+Näytöttömällä koneella `login` tulostaa sen sijaan `ssh`-komennon ja
+`chrome://inspect`-osoitteen. Niillä pääset selaimeen omalta koneeltasi. Linuxissa ilman
+näyttöä `login` tarvitsee `xvfb-run`-ohjelman.
 
-Kaksi asiaa on hyvä tietää:
-
-- **Auki on kaksi välilehteä.** Käytä sitä, jonka otsikko on *Tuotteet | K-Ruoka
-  Verkkokauppa*. Toinen (`[k-ruoka-mcp] poller`) tarkkailee kirjautumista ja navigoi pois
-  alta.
-- **Näytöttömällä koneella**, palvelimella tai Dockerissa, saat ikkunan sijaan
-  `ssh`-komennon ja `chrome://inspect`-osoitteen, joilla käytät selainta omalta koneeltasi.
-  Seuraa tulostettuja ohjeita; ne ovat täsmälliset.
-
-Kirjautuminen tallennetaan hakemistoon `~/.local/share/k-ruoka-mcp/profile` (ohita:
-`K_RUOKA_PROFILE`). **Käsittele hakemistoa kuin salasanaa.** Aja `login` uudelleen, kun
-istunto vanhenee.
+Kirjautuminen tallennetaan kansioon `k-ruoka-mcp/profile` alustan datakansiossa,
+Linuxissa esimerkiksi `~/.local/share`-kansion alle. `K_RUOKA_PROFILE` siirtää sen muualle.
+**Käsittele tätä kansiota kuin salasanaa.** Aja `login` uudelleen, kun istunto vanhenee.
 
 ### 2. Rekisteröi palvelin
 
@@ -127,113 +145,130 @@ istunto vanhenee.
 }
 ```
 
-Alikomentoa ei tarvita, koska `serve` on oletus. Chrome käynnistyy vasta ensimmäisellä
-työkalukutsulla, joten palvelin itse käynnistyy heti.
+Chrome käynnistyy vasta ensimmäisellä työkalukutsulla, joten palvelin ei kuormita konetta
+ennen kuin käytät sitä.
 
 ## Työkalut
 
-Jokainen korityökalu ottaa `store_id`:n, koska kori kuuluu kauppaan. Esimerkiksi `N137` on
-K-Citymarket Helsinki Ruoholahti. `search_stores` löytää tunnisteen.
-
-| työkalu | huomiot |
+| Työkalu | Mitä se tekee |
 |---|---|
-| `search_products(store_id, query, limit?)` | Vain luku. Etsii EAN-koodit nimellä, ja juuri niitä `add_to_cart` tarvitsee. Hae suomeksi. |
-| `search_stores(query, limit?)` | Vain luku. Löytää `store_id`:n, jonka muut työkalut tarvitsevat. |
-| `get_personal_offers(store_id?)` | Vain luku. Tilin omat OmaPlussa-edut. Kaikki tähän mennessä havaitut edut olivat jo Plussa-kortilla -- vie saatavilla oleva listattu EAN `add_to_cart`iin lunastaaksesi edun. |
-| `list_orders(offset?, limit?)` | Vain luku. Tilin aiemmat verkkotilaukset uusimmasta alkaen: päivä, tila, kauppa ja loppusumma. Tilauksen tuotteet saa `get_order`illa sen `orderId`:n avulla. |
-| `get_order(order_id?)` | Vain luku. Yksi aiempi tilaus tuotteineen tai uusin, jos `order_id` puuttuu. Kunkin tuotteen `ean`, määrä ja yksikkö käyvät sellaisinaan `add_to_cart`iin, kun saman tuotteen haluaa tilata uudelleen. |
-| `get_cart(store_id)` | Vain luku. Ainoa lähde `itemId`-arvoille. |
-| `add_to_cart(store_id, ean, quantity?, unit?, ...)` | EAN-koodilla. `quantity` on lopullinen määrä, ei lisäys. |
-| `update_cart_item(store_id, item_id, quantity, unit?)` | Asettaa täsmällisen määrän. 0 poistaa. |
-| `remove_from_cart(store_id, item_id)` | |
-| `clear_cart(store_id)` | Tyhjentää korin. Ei peruttavissa. |
-| `auth_status(store_id)` | Onko tallennettu istunto vielä kirjautunut. |
-| `start_login(port?)` | Avaa selaimen kirjautumista varten ja palauttaa ohjeet käyttäjälle. |
-| `login_status()` | `waiting`, `signedIn`, `failed` tai `notStarted`. |
-| `cancel_login()` | Keskeyttää kirjautumisen ja sulkee selaimen. |
+| `search_stores(query, limit?)` | Etsii kaupan ja sen `store_id`:n. |
+| `set_default_store(store_id)` | Tallentaa kaupan, jota käytetään, kun kutsusta puuttuu `store_id`. Säilyy uudelleenkäynnistysten yli. |
+| `search_products(store_id?, query, limit?)` | Etsii tuotteita ja niiden EAN-koodeja. Hae suomeksi. |
+| `get_cart(store_id?)` | Lukee korin ja kunkin tuotteen `itemId`:n. |
+| `add_to_cart(store_id?, ean, quantity?, unit?, local_store_id?, allow_substitutes?)` | Asettaa tuotteen määrän EAN-koodilla. Oletus on 1 `kpl`. |
+| `update_cart_item(store_id?, item_id, quantity, unit?)` | Asettaa korissa jo olevan tuotteen määrän. 0 poistaa sen. |
+| `remove_from_cart(store_id?, item_id)` | Poistaa tuotteen. |
+| `clear_cart(store_id?)` | Tyhjentää korin. Tätä ei voi perua. |
+| `get_personal_offers(store_id?)` | Listaa OmaPlussa-etusi. |
+| `list_orders(offset?, limit?)` | Listaa aiemmat verkkotilauksesi uusimmasta alkaen. |
+| `get_order(order_id?)` | Näyttää yhden aiemman tilauksen tuotteineen tai uusimman tilauksen. |
+| `auth_status(store_id?)` | Kertoo, onko tallennettu istunto yhä kirjautunut. |
+| `start_login(port?)`, `login_status()`, `cancel_login()` | Kirjautuminen avustajan kautta. |
 
-Kaksi asiaa kannattaa tietää:
+Kori kuuluu kauppaan, joten korityökalut tarvitsevat `store_id`:n. Esimerkiksi `N137` on
+K-Citymarket Helsinki Ruoholahti. Tavallisesti avustaja etsii kaupan `search_stores`illa,
+muuttaa tuotteen nimen EAN-koodiksi `search_products`illa ja kutsuu sitten
+`add_to_cart`ia. Kun haluat ostaa jotain uudelleen, `get_order` antaa kunkin tuotteen
+EAN-koodin, määrän ja yksikön siinä muodossa, jonka `add_to_cart` ottaa.
 
-- **`item_id` ei ole EAN.** Se on korin oma tunniste, joka syntyy vasta kun tuote on
-  korissa. K-Ruoka vastaa tuntemattomaan tunnisteeseen `200` muuttamatta mitään, joten
-  hiljainen tyhjäkäynti näyttäisi onnistumiselta. Siksi molemmat tarkistavat tunnisteen.
-- **`add_to_cart` asettaa määrän, ei kasvata sitä.** Kaksi kutsua arvolla `quantity: 1`
-  jättää koriin yhden. Mitattu, ei arvattu.
+Osa työkaluista toimii toisin kuin voisi odottaa.
 
-Tavallinen kulku: `search_stores` kerran kaupan tunnisteen löytämiseksi, sitten
-`search_products` muuttamaan nimen EAN-koodiksi ja lopuksi `add_to_cart`.
+- `add_to_cart` asettaa määrän. Se ei kasvata sitä. Kaksi kutsua arvolla
+  `quantity: 1` jättää koriin yhden tuotteen. Tämä on mitattu oikealla sivustolla.
+- `item_id` ei ole EAN. Se syntyy vasta, kun tuote on korissa, joten kutsu ensin
+  `get_cart`. K-Ruoka vastaa väärään tunnisteeseen onnistumisella eikä muuta mitään, joten
+  palvelin tarkistaa tunnisteen ja kertoo oikeat.
+- Tarkista hakutuloksista `isAvailable`. Tuote voi olla valikoimassa mutta ei myynnissä
+  siinä kaupassa, ja `add_to_cart` hyväksyy sen EAN-koodin silti.
+- `update_cart_item` pitää tuotteen yksikön, ellet anna uutta. Väärä yksikkö tekee
+  2 kg:sta 2 kappaletta.
+- Tähän mennessä nähdyt edut ovat olleet valmiiksi Plussa-kortilla, joten edun tuotteen
+  lisääminen koriin riittää sen käyttämiseen.
+- Uloskirjautunutkin istunto saa korin. K-Ruoka palauttaa virheen sijaan tyhjän korin.
+  Silloin `get_cart` näyttää `account: null`, ja `auth_status` kertoo, ettet ole
+  kirjautunut. Tarkista tämä ensin, jos tulokset näyttävät oudoilta.
 
-- **Hae suomeksi.** Valikoima on suomenkielinen, joten `maito` löytää paljon enemmän kuin
-  `milk`. Tulokset ovat kauppakohtaisia: hinta ja saatavuus vaihtelevat kauppojen välillä.
-- **Tarkista hakutuloksen `isAvailable`.** Tuote voi olla valikoimassa, mutta ei ostettavissa
-  kyseisestä kaupasta, ja `add_to_cart` hyväksyy EAN-koodin kumminkin päin.
+Virheet palaavat tavallisina työkalun tuloksina, joissa on `isError`. Viesti kertoo
+mallille, mitä tehdä seuraavaksi, esimerkiksi ajaa `login` uudelleen.
 
 ### Kirjautuminen avustajan kautta
 
-`start_login` antaa mallin hoitaa kirjautumisen sen sijaan, että se käskisi avaamaan
-terminaalin. Se palauttaa samat ohjeet, jotka `login` tulostaa, ja ne vaihtelevat koneen
-mukaan, joten avustajan kannattaa välittää ne sellaisenaan.
+`start_login` avaa selaimen ja palauttaa samat ohjeet, jotka `login` tulostaa. Ohjeet
+riippuvat koneesta, joten avustajan kannattaa välittää ne sellaisinaan. Kirjautumisen
+aikana korityökalut ovat tauolla ja kertovat sen, koska yhdellä profiililla voi olla auki
+vain yksi selain. `cancel_login` keskeyttää kirjautumisen.
 
-- **Korityökalut ovat tauolla kirjautumisen ajan**, ja ne kertovat sen. Yksi selain per
-  profiili, joten palvelin lainaa omansa kirjautumiselle. `cancel_login` ottaa sen
-  takaisin.
-- **Dockerissa julkaise debug-portti heti käynnistyksessä** (`-p 127.0.0.1:9222:9222`) ja
-  anna `start_login`in käyttää oletusporttia. Käynnissä oleva kontti ei voi julkaista
-  porttia jälkikäteen.
+### Pyyntöjen tahti
 
-### Kutsutaajuuden rajoitus
+Palvelin odottaa vähintään 500 ms K-Ruoalle lähetettävien pyyntöjen välillä. Ostoslistaa
+läpi käyvä malli voi lähettää monta kutsua kerralla, ja tauko pitää tahdin hitaampana kuin
+ihmisen klikkailu. Ensimmäinen pyyntö lähtee heti. `K_RUOKA_MIN_REQUEST_INTERVAL_MS`
+muuttaa taukoa, ja `0` poistaa sen.
 
-Pyynnöt lähetetään vähintään **500 ms** välein koko prosessissa.
+## Asetukset
 
-Kyse ei ole suorituskyvystä vaan muodosta. MCP-asiakkaat kutsuvat työkaluja rinnakkain, ja
-malli voi käydä ostoslistaa läpi tiukassa silmukassa. Ilman välistystä siitä tulisi
-purske, joka ei muistuta ihmisen tapaa käyttää verkkokauppaa. Ensimmäistä pyyntöä ei
-viivytetä.
+| Muuttuja | Oletus | Käyttö |
+|---|---|---|
+| `K_RUOKA_CHROME` | Alustan tavallinen Chrome-polku | Chromen polku |
+| `K_RUOKA_PROFILE` | `k-ruoka-mcp/profile` alustan datakansiossa | Kirjautumisen tallennuspaikka |
+| `K_RUOKA_DEFAULT_STORE` | Ei mitään | Oletuskauppa, kunnes `set_default_store` tallentaa oman |
+| `K_RUOKA_MIN_REQUEST_INTERVAL_MS` | `500` | Pyyntöjen väli, `0` poistaa sen |
+| `K_RUOKA_IDLE_TIMEOUT_SECS` | Pois | Sulkee selaimen, kun se on ollut näin monta sekuntia käyttämättä |
+| `K_RUOKA_USER_AGENT` | Chromesta | Korvaa User-Agentin |
+| `K_RUOKA_NO_XVFB` | Ei asetettu | Estää `login`ia käyttämästä `xvfb-run`ia |
+| `K_RUOKA_TRACE_SHUTDOWN` | Ei asetettu | Tulostaa käynnistyksen ja sammutuksen vaiheet stderriin |
+| `K_RUOKA_DEBUG_PORT` | `9222` | Vain Dockerissa, portti jota kirjautumisen välitin seuraa |
 
-```bash
-K_RUOKA_MIN_REQUEST_INTERVAL_MS=1000   # varovaisempi
-K_RUOKA_MIN_REQUEST_INTERVAL_MS=0      # pois
-```
+## Rajoitukset
 
-## Käyttöehdot: käytä harkiten
+- Yksityistä rajapintaa ei ole dokumentoitu. Se on selvitetty sivuston omasta koodista,
+  ja mikä tahansa K-Ruoan päivitys voi rikkoa sen.
+- K-Plussa-istunnon kestoa ei tiedetä. Varaudu ajamaan `login` aina välillä uudelleen.
 
-Tämä käyttää yksityistä rajapintaa oman kirjautuneen selainistuntosi kautta. Suhtaudu
-siihen varovaisuutta vaativana asiana.
+## Käyttöehdot
 
-K-Ruokan
+K-Ruoan
 [sopimusehdot](https://www.k-ruoka.fi/artikkelit/kayttoehdot/k-ruoka-fi-palvelun-sopimusehdot)
-(15.6.2026) rajaavat aineiston käytön
+(15.6.2026) rajaavat palvelun aineiston käytön
 
 > Asiakkaan omaan henkilökohtaiseen yksityiseen käyttöön
 
-ja asettavat tilin haltijan vastuuseen kaikesta, mitä hänen tunnuksillaan tehdään.
-Keskolla on oikeus estää palvelun käyttö tai sulkea tili oman harkintansa mukaan.
+Tilin haltija vastaa myös kaikesta, mitä hänen tunnuksillaan tehdään, ja Kesko voi
+rajoittaa käyttöä tai sulkea tilin oman harkintansa mukaan.
 
-Työkalu on rakennettu pysymään sen sisällä: **yksi tili, sinun oma, eikä mitään muuta kuin
-sinun oma korisi.**
+Työkalu on tehty pysymään näiden ehtojen sisällä. Se käyttää yhtä tiliä, omaasi, ja
+koskee vain omaan koriisi. Muiden käyttäjien tietoja ei lueta, mitään ei kerätä massana,
+eikä mitään jaeta tai myydä eteenpäin. Pyynnöt lähetetään väljästi, ja niitä on paljon
+vähemmän kuin tavallisessa selailussa. Kassatoimintoa ei ole, joten työkalu ei voi tehdä
+tilausta eikä käyttää rahaa.
 
-- Muiden tietoja ei lueta, eikä mitään kerätä massana.
-- **Ei kassatoimintoa.** Tilausta ei voi tehdä eikä rahaa käyttää.
-- Pyyntöjä rajoitetaan, ja määrä on selvästi tavallista selailua pienempi.
-- Mitään ei jaeta eteenpäin eikä myydä.
-
-**Lue voimassa olevat ehdot itse ja tee oma päätöksesi.** Ehdot voivat muuttua, ja se, miten
-ne soveltuvat ihmisen ohjaamaan avustajaan omalla tilillä, on tilin haltijan arvioitava.
-Riski on oma K-Plussa-tilisi. Tämä ei ole oikeudellista neuvontaa.
+Lue voimassa olevat ehdot itse ja päätä. Ehdot voivat muuttua, ja se, miten ne koskevat
+avustajaa, joka toimii puolestasi omalla tililläsi, on sinun arvioitavasi. Riskinä on oma
+K-Plussa-tilisi. Tämä ei ole oikeudellista neuvontaa.
 
 ## Tavaramerkit
 
 Ei liity Kesko Oyj:hin eikä ole sen hyväksymä. *K-Ruoka*, *K-Plussa*, *K-Citymarket*,
-*Pirkka* ja *Kesko* ovat Kesko Oyj:n tavaramerkkejä, ja niitä käytetään vain kuvaamaan,
-mihin ohjelmisto liittyy. K-Ruokan sisältöä ei jaeta eteenpäin.
+*Pirkka* ja *Kesko* ovat Kesko Oyj:n tavaramerkkejä, ja niitä käytetään vain kertomaan,
+minkä kanssa ohjelma toimii. K-Ruoan sisältöä ei jaeta eteenpäin. Projektin muistiinpanot
+lainaavat lyhyitä otteita rajapinnan vastauksista ja sivuston julkisesta JavaScriptistä
+vain silloin, kun muotoa ei voi muuten kuvata.
+
+Ei takuuta, katso [LICENSE](https://github.com/nikosavola/k-ruoka-mcp/blob/main/LICENSE).
 
 ## Kehittäminen
 
-```bash
-git clone https://github.com/nikosavola/k-ruoka-mcp.git
-cd k-ruoka-mcp
-just install
-just test
-```
+Asennus, testit ja virheiden käsittely on kuvattu tiedostossa
+[CONTRIBUTING.md](https://github.com/nikosavola/k-ruoka-mcp/blob/main/CONTRIBUTING.md)
+(englanniksi).
 
-Katso [CONTRIBUTING.md](CONTRIBUTING.md).
+## Kiitokset
+
+- [mcp-ruoka](https://github.com/p18a/mcp-ruoka), MCP-palvelin suomalaisten
+  ruokakauppojen valikoimien hakuun (K-Ruoka, S-kaupat, Alko).
+- [chromiumoxide](https://github.com/mattsse/chromiumoxide), CDP-asiakas, joka ohjaa
+  Chromea.
+- [rmcp](https://github.com/modelcontextprotocol/rust-sdk), virallinen Rustin MCP-SDK.
+- [maturin](https://github.com/PyO3/maturin), joka paketoi binäärin wheeliksi, jotta
+  `uvx k-ruoka-mcp` toimii.

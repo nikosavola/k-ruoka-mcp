@@ -10,31 +10,32 @@
 [![Quality gate status](https://sonarcloud.io/api/project_badges/measure?project=nikosavola_k-ruoka-mcp&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=nikosavola_k-ruoka-mcp)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 &nbsp;&nbsp;&nbsp;
-[![en](https://img.shields.io/badge/lang-%F0%9F%87%AC%F0%9F%87%A7_en-red.svg)](./README.md)
-[![fi](https://img.shields.io/badge/lang-%F0%9F%87%AB%F0%9F%87%AE_fi-blue.svg)](./README.fi.md)
-[![sv](https://img.shields.io/badge/lang-%F0%9F%87%B8%F0%9F%87%AA_sv-yellow.svg)](./README.sv.md)
+[![en](https://img.shields.io/badge/lang-%F0%9F%87%AC%F0%9F%87%A7_en-red.svg)](https://github.com/nikosavola/k-ruoka-mcp/blob/main/README.md)
+[![fi](https://img.shields.io/badge/lang-%F0%9F%87%AB%F0%9F%87%AE_fi-blue.svg)](https://github.com/nikosavola/k-ruoka-mcp/blob/main/README.fi.md)
+[![sv](https://img.shields.io/badge/lang-%F0%9F%87%B8%F0%9F%87%AA_sv-yellow.svg)](https://github.com/nikosavola/k-ruoka-mcp/blob/main/README.sv.md)
 
-En MCP-server som hanterar varukorgen för ett [K-Ruoka](https://www.k-ruoka.fi)-konto:
-läsa korgen, lägga till varor, ändra antal, ta bort varor och tömma korgen.
 
-Kassan är medvetet utanför omfattningen. Ingenting här kan lägga en order eller spendera
-pengar.
+En MCP-server som låter en AI-assistent sköta varukorgen på ditt eget
+[K-Ruoka](https://www.k-ruoka.fi)-konto. Den kan söka varor, läsa korgen, lägga till och
+ta bort varor, ändra antal och visa tidigare beställningar.
+
+Den har ingen kassa. Ingenting här kan lägga en beställning eller spendera pengar.
 
 > [!IMPORTANT]
-> Använd med försiktighet och endast med ditt eget konto. K-Ruokas avtalsvillkor begränsar
-> tjänsten till *kundens eget personliga privata bruk*, och Kesko har rätt att begränsa
-> eller stänga ett konto efter eget gottfinnande. Risken är din. Läs
-> [avsnittet om användarvillkor](#användarvillkor-använd-med-försiktighet) först.
-
-> För fullständig dokumentation, se den [engelska](./README.md) eller den
-> [finska](./README.fi.md) versionen.
+> Använd den bara med ditt eget konto. K-Ruokas villkor tillåter tjänsten bara för
+> *kundens eget personliga privata bruk*, och Kesko kan begränsa eller stänga ett konto
+> efter eget gottfinnande. Risken är din. Läs avsnittet om
+> [användarvillkor](#användarvillkor) först.
 
 ## Så fungerar det
 
-K-Ruoka har inget offentligt API. Varukorgen ligger bakom ett privat `/kr-api/` som
-autentiseras enbart med webbläsarens kakor. Servern styr därför en riktig Chrome via
-DevTools-protokollet, sparar en webbläsarprofil på disk och gör varje anrop som ett
-`fetch()` inifrån den laddade sidan.
+K-Ruoka har inget offentligt API. Varukorgen ligger bakom ett privat API som bara godtar
+webbläsarens kakor. Därför styr servern en riktig Chrome via DevTools-protokollet, sparar
+en webbläsarprofil på disk och skickar varje anrop som ett `fetch()` inifrån den laddade
+sidan. Webbläsaren lägger till kakorna själv.
+
+Sajten ligger bakom Cloudflare. För att komma igenom räcker det att User-Agent inte
+innehåller ordet `HeadlessChrome`.
 
 ```mermaid
 flowchart LR
@@ -48,54 +49,88 @@ flowchart LR
     C <-->|"fetch() inifrån sidan"| E[K-Ruoka API<br>Cloudflare]
 ```
 
-## Krav
-
-- **Google Chrome** i `/usr/bin/google-chrome` (ändra med `K_RUOKA_CHROME`). Inte
-  valfritt: kakorna är den enda inloggningsuppgift som API:et godtar.
-- `xvfb-run` behövs bara för `login` på en maskin utan skärm.
-
 ## Installation
 
-```bash
-uvx k-ruoka-mcp login    # en gång, för hand
+Du behöver Google Chrome. Servern letar efter den där din plattform brukar installera
+den, och `K_RUOKA_CHROME` pekar ut en annan sökväg.
+
+Det enklaste sättet att köra servern är `uvx`, som inte kräver någon separat installation.
+PyPI-paketet innehåller en färdig binär och ingen Python-kod, så du behöver inte Rust. Du
+kan också installera den med cargo.
+
+```sh
+cargo binstall k-ruoka-mcp   # färdig binär
+cargo install k-ruoka-mcp    # bygger från källkod, kräver Rust 1.88 eller senare
 ```
 
-PyPI används enbart som distributionskanal. Paketet innehåller ingen Python-kod, bara den
-kompilerade Rust-binären.
+Varje [GitHub-release](https://github.com/nikosavola/k-ruoka-mcp/releases) har också
+binärerna för Linux, macOS och Windows, med en `SHA256SUMS`-fil.
 
-Med cargo går det också från crates.io, om Rust-verktygen redan finns på maskinen:
+<details>
+<summary>Docker</summary>
 
-```bash
-cargo install k-ruoka-mcp
+Avbildningen är `ghcr.io/nikosavola/k-ruoka-mcp`. Spara inloggningen i en namngiven volym,
+annars börjar varje körning utloggad. Logga in en gång:
+
+```sh
+docker run -it --rm \
+  -v k-ruoka-profile:/home/k-ruoka/.local/share/k-ruoka-mcp \
+  -p 127.0.0.1:9222:9222 \
+  ghcr.io/nikosavola/k-ruoka-mcp login --port 9222
 ```
 
-Eller som en färdig binär, utan kompilering:
+En container har ingen skärm, så `login` skriver ut ett `ssh`-kommando och en
+`chrome://inspect`-adress i stället för att öppna ett fönster. `ssh`-raden innehåller
+containerns eget värdnamn. Byt ut det mot Docker-värden, eller mot `localhost` om Docker
+körs på din egen dator.
 
-```bash
-cargo binstall k-ruoka-mcp
+Registrera sedan servern med samma volym:
+
+```json
+{
+  "mcpServers": {
+    "k-ruoka-cart": {
+      "command": "docker",
+      "args": [
+        "run", "-i", "--rm",
+        "-v", "k-ruoka-profile:/home/k-ruoka/.local/share/k-ruoka-mcp",
+        "ghcr.io/nikosavola/k-ruoka-mcp"
+      ]
+    }
+  }
+}
 ```
 
-Samma binär går också att hämta för hand från varje release
-(`k-ruoka-mcp-<mål>.tar.gz`, `.zip` på Windows); `SHA256SUMS` täcker alla filer.
+Publicera debugporten bara på `127.0.0.1`. Porten har inget lösenord, så alla som når den
+kan styra webbläsaren. Om assistenten ska kunna logga in dig med `start_login`, lägg till
+`-p 127.0.0.1:9222:9222` i argumenten ovan. Den måste finnas med från start, eftersom en
+container som redan körs inte kan publicera en ny port.
 
-## Användning
+`just docker-login` och `just docker-serve` gör samma sak med en lokalt byggd avbildning.
 
-### 1. Logga in en gång
+</details>
 
-Antingen i en terminal med `uvx k-ruoka-mcp login`, eller be din assistent logga in dig
-när servern är registrerad. Den öppnar webbläsaren och ger dig stegen.
+## Kom igång
 
-En webbläsare öppnas på k-ruoka.fi. Klicka *Kirjaudu* och logga in som vanligt.
-Inloggningen upptäcks av sig själv och webbläsaren stängs. Inloggningsuppgifter
-automatiseras aldrig och programmet ser dem inte.
+### 1. Logga in
 
-Två flikar öppnas: använd den som heter *Tuotteet | K-Ruoka Verkkokauppa*. Den andra
-bevakar inloggningen och navigerar bort under dig. På en maskin utan skärm får du
-i stället ett `ssh`-kommando och en `chrome://inspect`-adress, så att du kan sköta
-inloggningen från din egen dator.
+Kör `uvx k-ruoka-mcp login`. Eller registrera servern först och be din assistent logga in
+dig.
 
-Sessionen sparas i `~/.local/share/k-ruoka-mcp/profile` med rättigheterna `0700`. **Den
-innehåller en giltig inloggning, så behandla den som ett lösenord.**
+En webbläsare öppnas på k-ruoka.fi. Klicka på *Kirjaudu* och logga in som vanligt.
+Servern märker inloggningen och stänger webbläsaren. Den skriver aldrig in och ser aldrig
+ditt lösenord.
+
+Två flikar öppnas. Använd den som heter *Tuotteet | K-Ruoka Verkkokauppa*. Den andra,
+märkt `[k-ruoka-mcp] poller`, väntar på inloggningen och laddar andra sidor då och då.
+
+På en dator utan skärm skriver `login` i stället ut ett `ssh`-kommando och en
+`chrome://inspect`-adress. Med dem når du webbläsaren från din egen dator. På Linux utan
+skärm behöver `login` programmet `xvfb-run`.
+
+Inloggningen sparas i mappen `k-ruoka-mcp/profile` i plattformens datamapp, till exempel
+under `~/.local/share` på Linux. `K_RUOKA_PROFILE` flyttar den. **Behandla mappen som ett
+lösenord.** Kör `login` igen när sessionen går ut.
 
 ### 2. Registrera servern
 
@@ -110,77 +145,130 @@ innehåller en giltig inloggning, så behandla den som ett lösenord.**
 }
 ```
 
-`serve` är standard, så inget underkommando behövs.
+Chrome startar först vid det första verktygsanropet, så servern kostar ingenting förrän du
+använder den.
 
 ## Verktyg
 
-Alla korgverktyg tar ett `store_id`, eftersom en korg hör till en butik. Till exempel är
-`N137` K-Citymarket Helsinki Ruoholahti. `search_stores` hittar ett.
-
-| verktyg | noteringar |
+| Verktyg | Vad det gör |
 |---|---|
-| `search_products` | Endast läsning. Hittar EAN-koder utifrån namn, vilket är vad `add_to_cart` behöver. Sök på finska. |
-| `search_stores` | Endast läsning. Hittar det `store_id` som övriga verktyg behöver. |
-| `get_personal_offers` | Endast läsning. Kontots egna OmaPlussa-förmåner. Alla hittills observerade förmåner låg redan på Plussa-kortet -- skicka en tillgänglig listad EAN till `add_to_cart` för att lösa in den. |
-| `list_orders` | Endast läsning. Kontots tidigare webbeställningar, nyaste först, med datum, status, butik och summa. Skicka ett `orderId` till `get_order` för att se varorna. |
-| `get_order` | Endast läsning. En tidigare beställning med varor, eller den senaste om `order_id` utelämnas. Varje vara har den `ean`, mängd och enhet som `add_to_cart` behöver för att beställa den igen. |
-| `get_cart` | Endast läsning. Enda källan till `itemId`-värden. |
-| `add_to_cart` | Med EAN-kod. `quantity` är det slutliga antalet, inte ett tillägg. |
-| `update_cart_item` | Sätter exakt antal. 0 tar bort varan. |
-| `remove_from_cart` | |
-| `clear_cart` | Tömmer korgen. Kan inte ångras. |
-| `auth_status` | Om den sparade sessionen fortfarande är inloggad. |
-| `start_login` | Öppnar en webbläsare för inloggning och returnerar instruktionerna. |
-| `login_status` | `waiting`, `signedIn`, `failed` eller `notStarted`. |
-| `cancel_login` | Avbryter en pågående inloggning och stänger webbläsaren. |
+| `search_stores(query, limit?)` | Hittar en butik och dess `store_id`. |
+| `set_default_store(store_id)` | Sparar butiken som används när ett anrop saknar `store_id`. Den finns kvar efter omstart. |
+| `search_products(store_id?, query, limit?)` | Hittar varor och deras EAN-koder. Sök på finska. |
+| `get_cart(store_id?)` | Läser korgen, med varje varas `itemId`. |
+| `add_to_cart(store_id?, ean, quantity?, unit?, local_store_id?, allow_substitutes?)` | Sätter antalet för en vara via EAN. Standard är 1 `kpl`. |
+| `update_cart_item(store_id?, item_id, quantity, unit?)` | Sätter antalet för en vara som redan ligger i korgen. 0 tar bort den. |
+| `remove_from_cart(store_id?, item_id)` | Tar bort en vara. |
+| `clear_cart(store_id?)` | Tömmer korgen. Det går inte att ångra. |
+| `get_personal_offers(store_id?)` | Visar dina OmaPlussa-förmåner. |
+| `list_orders(offset?, limit?)` | Visar dina tidigare webbeställningar, nyaste först. |
+| `get_order(order_id?)` | Visar en tidigare beställning med varor, eller den senaste. |
+| `auth_status(store_id?)` | Visar om den sparade sessionen fortfarande är inloggad. |
+| `start_login(port?)`, `login_status()`, `cancel_login()` | Inloggning via assistenten. |
 
-Vanligt flöde: `search_stores` en gång för att hitta ett butiks-id, sedan
-`search_products` för att omvandla ett namn till en EAN-kod, och därefter `add_to_cart`.
-Sök på finska: sortimentet är finskt, så `maito` hittar betydligt mer än `milk`.
+En korg hör till en butik, så korgverktygen behöver ett `store_id`. Till exempel är `N137`
+K-Citymarket Helsinki Ruoholahti. Oftast hittar assistenten en butik med `search_stores`,
+gör om ett varunamn till en EAN-kod med `search_products` och anropar sedan
+`add_to_cart`. För att köpa något igen ger `get_order` varje varas EAN-kod, antal och
+enhet i den form som `add_to_cart` tar.
 
-En assistent kan sköta inloggningen med `start_login`: den vidarebefordrar
-instruktionerna och kontrollerar `login_status` tills du är klar. Korgverktygen är pausade
-under en pågående inloggning, eftersom en profil bara rymmer en webbläsare i taget.
+En del av verktygen beter sig på sätt du kanske inte väntar dig.
 
-Anrop skickas med minst **500 ms** mellanrum, så att en modell som går igenom en inköpslista
-inte skickar en skur av förfrågningar.
+- `add_to_cart` sätter antalet. Den lägger inte till. Två anrop med `quantity: 1`
+  ger en vara i korgen. Det är uppmätt på den riktiga sajten.
+- `item_id` är ingen EAN-kod. Den finns först när varan ligger i korgen, så anropa
+  `get_cart` först. K-Ruoka svarar på ett felaktigt id med ett lyckat svar och ändrar
+  ingenting, så servern kontrollerar id:t och listar de giltiga.
+- Kontrollera `isAvailable` i sökresultaten. En vara kan finnas i sortimentet men inte
+  säljas i den butiken, och `add_to_cart` godtar ändå dess EAN-kod.
+- `update_cart_item` behåller varans enhet om du inte anger en ny. Fel enhet gör
+  2 kg till 2 styck.
+- De förmåner vi sett hittills låg redan på Plussa-kortet, så det räcker att lägga
+  förmånens vara i korgen för att använda den.
+- En utloggad session får också en korg. K-Ruoka returnerar en tom korg i stället för
+  ett fel. Då visar `get_cart` `account: null`, och `auth_status` säger att du är utloggad.
+  Kontrollera det först om resultaten ser konstiga ut.
 
-## Användarvillkor: använd med försiktighet
+Fel kommer tillbaka som vanliga verktygsresultat märkta med `isError`, med ett
+meddelande som säger åt modellen vad den ska göra härnäst, till exempel köra `login` igen.
 
-Detta använder ett privat API via din egen inloggade session. Betrakta det som något att
-vara försiktig med.
+### Inloggning via assistenten
+
+`start_login` öppnar webbläsaren och returnerar samma steg som `login` skriver ut. Stegen
+beror på datorn, så assistenten bör återge dem som de är. Medan en inloggning pågår är
+korgverktygen pausade och säger det, eftersom en profil bara kan ha en webbläsare öppen.
+`cancel_login` avbryter inloggningen.
+
+### Anropstakt
+
+Servern väntar minst 500 ms mellan anropen till K-Ruoka. En modell som går igenom en
+inköpslista kan skicka många anrop på en gång, och pausen gör takten långsammare än när en
+människa klickar. Det första anropet går iväg direkt. `K_RUOKA_MIN_REQUEST_INTERVAL_MS`
+ändrar pausen, och `0` stänger av den.
+
+## Inställningar
+
+| Variabel | Standard | Användning |
+|---|---|---|
+| `K_RUOKA_CHROME` | Plattformens vanliga Chrome-sökväg | Sökväg till Chrome |
+| `K_RUOKA_PROFILE` | `k-ruoka-mcp/profile` i plattformens datamapp | Var inloggningen sparas |
+| `K_RUOKA_DEFAULT_STORE` | Ingen | Standardbutik tills `set_default_store` sparar en |
+| `K_RUOKA_MIN_REQUEST_INTERVAL_MS` | `500` | Paus mellan anrop, `0` stänger av den |
+| `K_RUOKA_IDLE_TIMEOUT_SECS` | Av | Stänger webbläsaren efter så många sekunder utan användning |
+| `K_RUOKA_USER_AGENT` | Från Chrome | Ersätter User-Agent |
+| `K_RUOKA_NO_XVFB` | Inte satt | Hindrar `login` från att använda `xvfb-run` |
+| `K_RUOKA_TRACE_SHUTDOWN` | Inte satt | Skriver start- och avstängningsstegen till stderr |
+| `K_RUOKA_DEBUG_PORT` | `9222` | Bara Docker, porten som inloggningsreläet bevakar |
+
+## Begränsningar
+
+- Det privata API:et är inte dokumenterat. Vi har tagit reda på det från sajtens egen kod,
+  och vilken K-Ruoka-uppdatering som helst kan få det att sluta fungera.
+- Vi vet inte hur länge en K-Plussa-session varar. Räkna med att köra `login` igen ibland.
+
+## Användarvillkor
 
 K-Ruokas
 [avtalsvillkor](https://www.k-ruoka.fi/artikkelit/kayttoehdot/k-ruoka-fi-palvelun-sopimusehdot)
-(15.6.2026) begränsar användningen av tjänstens material till kundens eget personliga
-privata bruk, och kontohavaren ansvarar för allt som görs med hens uppgifter. Kesko har
-rätt att hindra användning av tjänsten eller stänga ett konto efter eget gottfinnande.
+(15.6.2026) begränsar användningen av tjänstens material till
 
-Verktyget är byggt för att hålla sig inom det: **ett konto, ditt eget, och ingenting annat
-än din egen korg.**
+> Asiakkaan omaan henkilökohtaiseen yksityiseen käyttöön
 
-- Inga andra användares uppgifter läses, och ingenting samlas in i bulk.
-- **Ingen kassa.** Ingen order kan läggas och inga pengar spenderas.
-- Förfrågningarna är begränsade och volymen är klart lägre än vanlig surfning.
-- Ingenting vidaredistribueras eller säljs.
+som på svenska ungefär betyder *kundens eget personliga privata bruk*. Kontohavaren
+ansvarar också för allt som görs med hens inloggning, och Kesko kan begränsa användningen
+eller stänga ett konto efter eget gottfinnande.
 
-**Läs de gällande villkoren själv och fatta ditt eget beslut.** Villkoren kan ändras, och
-hur de tillämpas på en människostyrd assistent som arbetar med ditt eget konto är din
-bedömning som kontohavare. Detta är inte juridisk rådgivning.
+Verktyget är byggt för att hålla sig inom villkoren. Det använder ett konto, ditt eget,
+och rör bara din egen korg. Inga andra användares uppgifter läses, ingenting samlas in i
+bulk, och ingenting delas vidare eller säljs. Anropen sprids ut och är långt färre än vid
+vanlig surfning. Eftersom det inte finns någon kassa kan verktyget inte lägga en
+beställning eller spendera pengar.
+
+Läs de gällande villkoren själv och bestäm. De kan ändras, och hur de gäller för en
+assistent som agerar åt dig på ditt eget konto är ditt beslut. Det är ditt K-Plussa-konto
+som står på spel. Detta är inte juridisk rådgivning.
 
 ## Varumärken
 
 Inte kopplat till eller godkänt av Kesko Oyj. *K-Ruoka*, *K-Plussa*, *K-Citymarket*,
-*Pirkka* och *Kesko* är varumärken som tillhör Kesko Oyj och används här endast för att
-beskriva vad programvaran fungerar med.
+*Pirkka* och *Kesko* är varumärken som tillhör Kesko Oyj och används här bara för att
+säga vad programmet fungerar med. Inget K-Ruoka-innehåll sprids vidare. Projektets
+anteckningar citerar korta delar av API-svar och av sajtens publika JavaScript bara där
+det är enda sättet att beskriva formatet.
+
+Utan garanti, se [LICENSE](https://github.com/nikosavola/k-ruoka-mcp/blob/main/LICENSE).
 
 ## Utveckling
 
-```bash
-git clone https://github.com/nikosavola/k-ruoka-mcp.git
-cd k-ruoka-mcp
-just install
-just test
-```
+Se [CONTRIBUTING.md](https://github.com/nikosavola/k-ruoka-mcp/blob/main/CONTRIBUTING.md)
+(på engelska) för installation, tester och hur servern hanterar fel.
 
-Se [CONTRIBUTING.md](CONTRIBUTING.md).
+## Tack till
+
+- [mcp-ruoka](https://github.com/p18a/mcp-ruoka), en MCP-server för att söka i finska
+  matbutikers sortiment (K-Ruoka, S-kaupat, Alko).
+- [chromiumoxide](https://github.com/mattsse/chromiumoxide), CDP-klienten som styr Chrome.
+- [rmcp](https://github.com/modelcontextprotocol/rust-sdk), den officiella MCP-SDK:n för
+  Rust.
+- [maturin](https://github.com/PyO3/maturin), som paketerar binären som ett wheel så att
+  `uvx k-ruoka-mcp` fungerar.
