@@ -57,8 +57,7 @@ async fn validate_origin(
     if let Some(origin) = origins.next() {
         let valid = origin
             .to_str()
-            .ok()
-            .is_some_and(|origin| allowed.iter().any(|entry| entry == origin));
+            .is_ok_and(|origin| allowed.iter().any(|entry| entry == origin));
         if !valid || origins.next().is_some() {
             return StatusCode::FORBIDDEN.into_response();
         }
