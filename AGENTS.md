@@ -46,7 +46,7 @@ and `test-account` mutates the real cart with the real login. Both are `#[ignore
 
 Almost everything is testable hermetically, and should be:
 
-- `KrApi` (`browser/session.rs`) is the seam. `MockApi` in `tests/support/mod.rs` fakes
+- `KrApi` (`browser/session/mod.rs`) is the seam. `MockApi` in `tests/support/mod.rs` fakes
   K-Ruoka, records the requests sent, and can be told to return malformed or silent-200
   responses.
 - Recovery and readiness policy live in pure functions on purpose: `plan_recovery`,
