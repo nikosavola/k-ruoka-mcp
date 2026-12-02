@@ -46,16 +46,15 @@ async fn advertises_itself_and_its_tools() -> anyhow::Result<()> {
         "instructions should warn that itemId is not an EAN"
     );
 
-    let names: Vec<_> = client
+    let mut names: Vec<_> = client
         .list_all_tools()
         .await?
         .into_iter()
         .map(|t| t.name.to_string())
         .collect();
-    let mut sorted = names.clone();
-    sorted.sort();
+    names.sort();
     assert_eq!(
-        sorted,
+        names,
         [
             "add_to_cart",
             "auth_status",
@@ -84,11 +83,10 @@ async fn tool_schemas_mark_the_right_arguments_required() -> anyhow::Result<()> 
     let (client, _) = connect(MockApi::new()).await?;
     let tools = client.list_all_tools().await?;
     let schema_of = |name: &str| {
-        tools
-            .iter()
-            .find(|t| t.name == name)
-            .map(|t| serde_json::to_value(&t.input_schema).unwrap())
-            .unwrap_or_else(|| panic!("no tool {name}"))
+        tools.iter().find(|t| t.name == name).map_or_else(
+            || panic!("no tool {name}"),
+            |t| serde_json::to_value(&t.input_schema).unwrap(),
+        )
     };
 
     let required = |v: &serde_json::Value| -> Vec<String> {
@@ -847,7 +845,7 @@ async fn quantity_zero_removes_and_clear_empties() -> anyhow::Result<()> {
     )
     .await
     .unwrap();
-    assert!(cart["items"].as_array().unwrap().is_empty());
+    assert_eq!(cart["items"], json!([]));
 
     call_tool(
         &client,
@@ -859,7 +857,7 @@ async fn quantity_zero_removes_and_clear_empties() -> anyhow::Result<()> {
     let cart = call_tool(&client, "clear_cart", json!({"store_id": STORE}))
         .await
         .unwrap();
-    assert!(cart["items"].as_array().unwrap().is_empty());
+    assert_eq!(cart["items"], json!([]));
     assert_eq!(cart["totals"]["grandTotal"], 0.0);
     assert!(
         api.events().contains(&"CLEAR-ITEMS".to_string()),
@@ -879,7 +877,7 @@ async fn remove_from_cart_sends_remove_item() -> anyhow::Result<()> {
     )
     .await
     .unwrap();
-    assert!(cart["items"].as_array().unwrap().is_empty());
+    assert_eq!(cart["items"], json!([]));
     assert_eq!(api.events(), ["REMOVE-ITEM"]);
     Ok(())
 }
@@ -1246,7 +1244,7 @@ async fn auth_status_works_without_a_store_id() -> anyhow::Result<()> {
     let schema = tools.iter().find(|t| t.name == "auth_status").unwrap();
     let required = serde_json::to_value(&schema.input_schema).unwrap()["required"].clone();
     assert!(
-        required.as_array().is_none_or(|a| a.is_empty()),
+        required.as_array().is_none_or(Vec::is_empty),
         "auth_status should require nothing, got {required}"
     );
     Ok(())
@@ -1307,7 +1305,7 @@ async fn an_unknown_tool_is_a_protocol_error() -> anyhow::Result<()> {
 // Default store
 // ---------------------------------------------------------------------------
 
-/// Once set, subsequent tool calls may omit store_id and the default is used.
+/// Once set, subsequent tool calls may omit `store_id` and the default is used.
 #[tokio::test]
 async fn set_default_store_makes_store_id_optional_on_other_tools() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new().with_item(BANANA, 2.0, "kpl")).await?;
@@ -1357,7 +1355,7 @@ async fn set_default_store_makes_store_id_optional_on_other_tools() -> anyhow::R
     Ok(())
 }
 
-/// An explicit store_id takes precedence over the default.
+/// An explicit `store_id` takes precedence over the default.
 #[tokio::test]
 async fn explicit_store_id_overrides_the_default() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new()).await?;
@@ -1398,7 +1396,7 @@ async fn auth_status_uses_the_default_store_when_set() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Without a default set, omitting store_id returns a clear tool error.
+/// Without a default set, omitting `store_id` returns a clear tool error.
 #[tokio::test]
 async fn omitting_store_id_without_a_default_is_a_tool_error() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new()).await?;
@@ -1415,7 +1413,7 @@ async fn omitting_store_id_without_a_default_is_a_tool_error() -> anyhow::Result
     Ok(())
 }
 
-/// set_default_store with no store_id is a schema error (the field is required).
+/// `set_default_store` with no `store_id` is a schema error (the field is required).
 #[tokio::test]
 async fn set_default_store_requires_store_id() -> anyhow::Result<()> {
     let (client, _) = connect(MockApi::new()).await?;
@@ -1429,7 +1427,7 @@ async fn set_default_store_requires_store_id() -> anyhow::Result<()> {
 // Default store persistence
 // ---------------------------------------------------------------------------
 
-/// set_default_store writes to the persistence file so a new server instance
+/// `set_default_store` writes to the persistence file so a new server instance
 /// loading from the same path starts with the stored value.
 #[tokio::test]
 async fn set_default_store_persists_to_file() -> anyhow::Result<()> {
@@ -1466,7 +1464,7 @@ async fn set_default_store_persists_to_file() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// When no persistence file exists and no default has been set, omitting store_id
+/// When no persistence file exists and no default has been set, omitting `store_id`
 /// still fails with the same error as without persistence.
 #[tokio::test]
 async fn missing_file_does_not_hide_the_no_default_error() -> anyhow::Result<()> {

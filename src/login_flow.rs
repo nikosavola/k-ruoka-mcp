@@ -107,7 +107,7 @@ impl ChildLogin {
             running: Mutex::new(None),
             spawn_override: Some((
                 PathBuf::from(program),
-                args.iter().map(|a| a.to_string()).collect(),
+                args.iter().map(std::string::ToString::to_string).collect(),
             )),
         }
     }
@@ -125,6 +125,10 @@ impl ChildLogin {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(clippy::unused_self, reason = "read only by the test override")
+    )]
     fn spawn_target(&self, debug_port: u16) -> Result<(PathBuf, Vec<String>), ApiError> {
         #[cfg(test)]
         if let Some((program, args)) = &self.spawn_override {
@@ -337,18 +341,18 @@ async fn terminate_group(child: &mut Child) {
             .await;
     }
     #[cfg(unix)]
-    if let Some(pid) = child.id() {
+    if let Some(pgid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
         // Negative pid means "the process group", which is why it was spawned into one.
         // SIGTERM lets `login` close Chrome gracefully; SIGKILL is the backstop for
         // anything that ignores it.
-        unsafe { libc::kill(-(pid as i32), libc::SIGTERM) };
+        send_signal(-pgid, libc::SIGTERM);
         for _ in 0..20 {
             if matches!(child.try_wait(), Ok(Some(_))) {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        send_signal(-pgid, libc::SIGKILL);
     }
     let _ = child.start_kill();
     let _ = child.wait().await;
@@ -377,6 +381,15 @@ async fn wait_for_ready(child: &mut Child, output: &Arc<Mutex<String>>) -> Resul
     }
 }
 
+/// `kill(2)`, true if the signal was delivered. A negative `pid` targets a process group.
+#[cfg(unix)]
+#[expect(unsafe_code, reason = "libc has no safe wrapper for kill(2)")]
+fn send_signal(pid: i32, signal: i32) -> bool {
+    // SAFETY: kill(2) takes two integers and reads or writes no memory of ours.
+    unsafe { libc::kill(pid, signal) == 0 }
+}
+
+#[expect(clippy::needless_pass_by_value, reason = "shaped for `map_err(wrap)`")]
 fn wrap(e: std::io::Error) -> ApiError {
     ApiError::Other(anyhow::anyhow!("watching the login process: {e}"))
 }
@@ -465,7 +478,7 @@ mod tests {
     /// `kill(pid, 0)` sends no signal; it's the standard way to check a pid is alive.
     #[cfg(unix)]
     fn process_alive(pid: i32) -> bool {
-        if unsafe { libc::kill(pid, 0) } != 0 {
+        if !super::send_signal(pid, 0) {
             return false;
         }
         // A zombie still answers signal 0, and the group kill can outlive the shell that
@@ -475,10 +488,10 @@ mod tests {
             return true;
         }
         match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-            Ok(stat) => !stat
+            Ok(stat) => stat
                 .rsplit(')')
                 .next()
-                .is_some_and(|rest| rest.split_whitespace().next() == Some("Z")),
+                .is_none_or(|rest| rest.split_whitespace().next() != Some("Z")),
             Err(_) => false,
         }
     }

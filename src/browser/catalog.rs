@@ -90,13 +90,17 @@ pub(crate) fn clamp_limit(limit: Option<u32>) -> u32 {
 /// Finnish letters, `?`, `&`, `#`, `/` -- is escaped rather than being able to change
 /// which URL is requested.
 pub(crate) fn percent_encode(value: &str) -> String {
+    use std::fmt::Write as _;
+
     let mut out = String::with_capacity(value.len());
     for byte in value.as_bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 out.push(*byte as char);
             }
-            other => out.push_str(&format!("%{other:02X}")),
+            other => {
+                let _ = write!(out, "%{other:02X}");
+            }
         }
     }
     out

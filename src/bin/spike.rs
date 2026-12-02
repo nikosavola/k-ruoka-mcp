@@ -111,7 +111,7 @@ async fn main() -> Result<()> {
             started.elapsed(),
             basket["id"].as_str().unwrap_or("?"),
             basket["store"]["name"].as_str().unwrap_or("?"),
-            basket["items"].as_array().map_or(0, |a| a.len()),
+            basket["items"].as_array().map_or(0, std::vec::Vec::len),
         );
     }
 

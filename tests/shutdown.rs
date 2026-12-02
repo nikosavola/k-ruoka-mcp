@@ -149,6 +149,10 @@ fn caught_signal_mask(pid: u32) -> Option<u64> {
 /// run as the authority for this file: only there does the test measure the precondition
 /// rather than assume it.
 #[cfg(all(unix, not(target_os = "linux")))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signature as the Linux version"
+)]
 fn caught_signal_mask(_pid: u32) -> Option<u64> {
     std::thread::sleep(Duration::from_millis(750));
     // Every bit set: "assume installed" once the wait is over.

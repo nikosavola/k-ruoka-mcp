@@ -28,6 +28,10 @@ removes one item in a real cart, so it asks for confirmation and is gated behind
 just pre-commit
 ```
 
+The lint policy lives in `[lints]` in `Cargo.toml`: Clippy's pedantic group plus a few
+picks. To silence a lint at one site, use `#[expect(lint, reason = "...")]`, not
+`#[allow]`, so the exception goes away once the code no longer needs it.
+
 ## Things worth knowing before you change anything
 
 Several things that look like bugs are deliberate, and the comments say why. Three that

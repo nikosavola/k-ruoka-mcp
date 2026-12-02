@@ -262,19 +262,18 @@ impl RateLimiter {
 /// The live suites deliberately do not set it: a limiter only ever run at a test value is
 /// one nobody has exercised. Costs them ~17 s.
 fn min_request_interval() -> Duration {
-    match std::env::var("K_RUOKA_MIN_REQUEST_INTERVAL_MS") {
-        Ok(raw) => match raw.trim().parse::<u64>() {
-            Ok(ms) => Duration::from_millis(ms),
-            // A typo must not silently remove the limit.
-            Err(_) => {
-                eprintln!(
-                    "k-ruoka-mcp: K_RUOKA_MIN_REQUEST_INTERVAL_MS={raw:?} is not a number \
-                     of milliseconds; using the default"
-                );
-                DEFAULT_MIN_REQUEST_INTERVAL
-            }
-        },
-        Err(_) => DEFAULT_MIN_REQUEST_INTERVAL,
+    let Ok(raw) = std::env::var("K_RUOKA_MIN_REQUEST_INTERVAL_MS") else {
+        return DEFAULT_MIN_REQUEST_INTERVAL;
+    };
+    if let Ok(ms) = raw.trim().parse::<u64>() {
+        Duration::from_millis(ms)
+    } else {
+        // A typo must not silently remove the limit.
+        eprintln!(
+            "k-ruoka-mcp: K_RUOKA_MIN_REQUEST_INTERVAL_MS={raw:?} is not a number of \
+             milliseconds; using the default"
+        );
+        DEFAULT_MIN_REQUEST_INTERVAL
     }
 }
 
@@ -955,7 +954,7 @@ fn fetch_script(
         None => "undefined".to_string(),
     };
     format!(
-        r#"(async () => {{
+        r"(async () => {{
              const headers = {{ 'Accept': 'application/json' }};
              const build = {build};
              if (build) headers['X-K-Build-Number'] = build;
@@ -974,7 +973,7 @@ fn fetch_script(
                contentType: r.headers.get('content-type'),
                body: await r.text(),
              }};
-           }})()"#,
+           }})()",
         build = serde_json::json!(build),
         path = serde_json::json!(path),
         method = serde_json::json!(method),
@@ -1234,8 +1233,8 @@ fn version_from_probe(path: &str) -> Option<String> {
     while Instant::now() < deadline {
         match child.try_wait() {
             Ok(Some(_)) => {
-                let mut stdout = String::new();
                 use std::io::Read;
+                let mut stdout = String::new();
                 child.stdout.take()?.read_to_string(&mut stdout).ok()?;
                 return first_version_token(&stdout);
             }
@@ -1331,6 +1330,7 @@ pub fn default_profile_dir() -> Result<PathBuf> {
 /// For the default layout this resolves to `<platform_data_dir>/k-ruoka-mcp/default_store`,
 /// a sibling of the `profile/` sub-directory. For a custom `K_RUOKA_PROFILE` it is a
 /// sibling of that directory.
+#[must_use]
 pub fn default_store_path(profile_dir: &Path) -> PathBuf {
     profile_dir
         .parent()
@@ -1457,7 +1457,7 @@ mod tests {
         // The `cf-mitigated` header alone is enough, even with a JSON body.
         match classify(raw(403, "{}", JSON, Some("challenge"))) {
             Err(ApiError::Cloudflare { detail }) => {
-                assert!(detail.contains("cf-mitigated: challenge"), "{detail}")
+                assert!(detail.contains("cf-mitigated: challenge"), "{detail}");
             }
             other => panic!("expected Cloudflare, got {other:?}"),
         }
