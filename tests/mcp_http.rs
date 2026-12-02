@@ -27,7 +27,7 @@ fn app(api: &MockApi, config: HttpConfig) -> Router {
     )
 }
 
-fn rpc(body: Value) -> Request<Body> {
+fn rpc(body: &Value) -> Request<Body> {
     Request::post("/mcp")
         .header("host", "localhost")
         .header("content-type", "application/json")
@@ -37,7 +37,7 @@ fn rpc(body: Value) -> Request<Body> {
         .unwrap()
 }
 
-async fn request(app: &Router, body: Value) -> Value {
+async fn request(app: &Router, body: &Value) -> Value {
     let response = app.clone().oneshot(rpc(body)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["content-type"], "application/json");
@@ -46,7 +46,7 @@ async fn request(app: &Router, body: Value) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-fn tool(name: &str, arguments: Value) -> Value {
+fn tool(name: &str, arguments: &Value) -> Value {
     json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
         "params": {"name": name, "arguments": arguments}})
 }
@@ -57,7 +57,7 @@ async fn initialize_and_list_tools_are_stateless_and_do_not_touch_the_browser() 
     let app = app(&api, HttpConfig::default());
     let initialized = request(
         &app,
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "http-test", "version": "0"}}}),
     )
@@ -65,7 +65,7 @@ async fn initialize_and_list_tools_are_stateless_and_do_not_touch_the_browser() 
     assert_eq!(initialized["result"]["serverInfo"]["name"], "k-ruoka-mcp");
     let listed = request(
         &app,
-        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
     )
     .await;
     let (stdio, _) = support::connect(MockApi::new()).await.unwrap();
@@ -82,21 +82,25 @@ async fn initialize_and_list_tools_are_stateless_and_do_not_touch_the_browser() 
 async fn separate_requests_share_defaults_and_cart_mutations() {
     let api = MockApi::new();
     let app = app(&api, HttpConfig::default());
-    let default = request(&app, tool("set_default_store", json!({"store_id": STORE}))).await;
+    let default = request(
+        &app,
+        &tool("set_default_store", &json!({"store_id": STORE})),
+    )
+    .await;
     assert_ne!(default["result"]["isError"], true);
     let added = request(
         &app,
-        tool("add_to_cart", json!({"ean": BANANA, "quantity": 2})),
+        &tool("add_to_cart", &json!({"ean": BANANA, "quantity": 2})),
     )
     .await;
     assert_ne!(added["result"]["isError"], true);
     assert_eq!(api.items(), [(BANANA.to_string(), 2.0, "kpl".to_string())]);
     assert_eq!(api.events(), ["ADD-ITEM"]);
-    let cart = request(&app, tool("get_cart", json!({}))).await;
+    let cart = request(&app, &tool("get_cart", &json!({}))).await;
     assert_ne!(cart["result"]["isError"], true);
     let invalid = request(
         &app,
-        tool("add_to_cart", json!({"ean": BANANA, "quantity": 0})),
+        &tool("add_to_cart", &json!({"ean": BANANA, "quantity": 0})),
     )
     .await;
     assert_eq!(invalid["result"]["isError"], true);
@@ -111,7 +115,7 @@ async fn http_preserves_the_interactive_login_flow_across_requests() {
         HttpConfig::default(),
         CancellationToken::new(),
     );
-    let started = request(&app, tool("start_login", json!({}))).await;
+    let started = request(&app, &tool("start_login", &json!({}))).await;
     let progress: Value =
         serde_json::from_str(started["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(progress["state"], "waiting");
@@ -121,11 +125,11 @@ async fn http_preserves_the_interactive_login_flow_across_requests() {
             .unwrap()
             .contains("Switch to it")
     );
-    let status = request(&app, tool("login_status", json!({}))).await;
+    let status = request(&app, &tool("login_status", &json!({}))).await;
     let progress: Value =
         serde_json::from_str(status["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(progress["state"], "waiting");
-    request(&app, tool("cancel_login", json!({}))).await;
+    request(&app, &tool("cancel_login", &json!({}))).await;
     assert_eq!(login.calls(), ["start:9222", "status", "cancel"]);
 }
 
@@ -145,9 +149,9 @@ async fn rejects_untrusted_hosts_and_origins_before_dispatch() {
     let api = MockApi::new();
     let app = app(&api, HttpConfig::default());
     for (header, value) in [("host", "evil.example"), ("origin", "https://evil.example")] {
-        let mut request = rpc(tool(
+        let mut request = rpc(&tool(
             "add_to_cart",
-            json!({"store_id": STORE, "ean": BANANA}),
+            &json!({"store_id": STORE, "ean": BANANA}),
         ));
         request.headers_mut().insert(header, value.parse().unwrap());
         let response = app.clone().oneshot(request).await.unwrap();
@@ -172,7 +176,7 @@ async fn explicit_host_and_origin_allowlists_work_without_wildcard_origins() {
         ("null", false, StatusCode::FORBIDDEN),
         ("https://chat.example", true, StatusCode::FORBIDDEN),
     ] {
-        let mut request = rpc(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+        let mut request = rpc(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
         request
             .headers_mut()
             .insert("host", "cart.example:8080".parse().unwrap());
