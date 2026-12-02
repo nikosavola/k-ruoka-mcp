@@ -344,10 +344,13 @@ async fn terminate_group(child: &mut Child) {
     if let Some(pgid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
         // Negative pid means "the process group", which is why it was spawned into one.
         // SIGTERM lets `login` close Chrome gracefully; SIGKILL is the backstop for
-        // anything that ignores it.
+        // anything that ignores it. The wait is on the whole group, not the direct
+        // child, which can exit and leave a stuck Chrome holding the profile.
         send_signal(-pgid, libc::SIGTERM);
         for _ in 0..20 {
-            if matches!(child.try_wait(), Ok(Some(_))) {
+            // Reap the leader first, or its zombie keeps the group looking alive.
+            let _ = child.try_wait();
+            if !send_signal(-pgid, 0) {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -618,6 +621,34 @@ mod tests {
             .release_for_login()
             .await
             .expect("cancel must free the profile");
+
+        let _ = std::fs::remove_file(&pidfile);
+    }
+
+    /// `serve`'s shutdown has to free the profile even from a grandchild that ignores
+    /// SIGTERM, so the SIGKILL backstop must reach the whole group too.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn shutdown_kills_a_grandchild_that_ignores_sigterm() {
+        let session = scratch_session("shutdown-stubborn");
+        let pidfile = std::env::temp_dir().join(format!(
+            "k-ruoka-login-flow-stubborn-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&pidfile);
+        let script = format!(
+            "echo 'Sign in by hand'; (trap '' TERM; sleep 60) & echo $! > {}; wait",
+            pidfile.display()
+        );
+        let login = ChildLogin::with_command(Arc::clone(&session), "sh", &["-c", &script]);
+        assert_eq!(login.start(0).await.unwrap().state, "waiting");
+        let grandchild = wait_for_pid_file(&pidfile).await;
+
+        login.shutdown().await;
+        assert!(
+            wait_for_process_death(grandchild).await,
+            "SIGKILL must reach the process group, not just the direct child"
+        );
 
         let _ = std::fs::remove_file(&pidfile);
     }
