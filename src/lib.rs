@@ -53,10 +53,10 @@
 //! - `auth_status`, `start_login`, `login_status`, `cancel_login` -- signing in through
 //!   the assistant instead of a terminal.
 //!
-//! [README.md](https://github.com/nikosavola/k-ruoka-mcp#readme) has the full tool
-//! reference (argument-by-argument notes, error handling, rate limiting) and the terms
-//! of service this is built to stay inside: **one account, your own, and nothing but
-//! your own cart. No checkout -- nothing here can place an order or spend money.**
+//! [README.md](https://github.com/nikosavola/k-ruoka-mcp#readme) has the tool reference,
+//! the configuration and the terms of service this is built to stay inside: **one
+//! account, your own, and nothing but your own cart. No checkout -- nothing here can
+//! place an order or spend money.**
 //!
 //! # Contributing
 //!
