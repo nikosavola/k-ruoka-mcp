@@ -49,9 +49,8 @@ debug_port_from_args() {
 }
 
 # An explicit `login --port` wins; otherwise K_RUOKA_DEBUG_PORT, else the same default
-# the tool and the subcommand use. With `serve` there is no port in the arguments at all,
-# because start_login picks one later -- so in a container, publish this port and let
-# start_login use the default rather than passing one it cannot know about.
+# the tool and the subcommand use. The HTTP listener uses a separate --http-port.
+# When start_login runs later, its debug port must match the port published by Docker.
 port=$(debug_port_from_args "$@")
 if [ "$port" = 9222 ]; then
     port="${K_RUOKA_DEBUG_PORT:-9222}"

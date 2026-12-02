@@ -46,9 +46,9 @@ struct ServeArgs {
     transport: Transport,
     /// HTTP listen address. Use 0.0.0.0 inside a container behind an auth proxy.
     #[arg(long, env = "K_RUOKA_HTTP_HOST", default_value = "127.0.0.1")]
-    host: IpAddr,
+    http_host: IpAddr,
     #[arg(long, env = "K_RUOKA_HTTP_PORT", default_value_t = 8080)]
-    port: u16,
+    http_port: u16,
     /// Allowed HTTP Host authorities. Defaults to loopback hosts only.
     #[arg(long, env = "K_RUOKA_ALLOWED_HOSTS", value_delimiter = ',')]
     allowed_host: Vec<String>,
@@ -64,7 +64,7 @@ async fn main() -> Result<()> {
         Some(Command::Serve(args)) => match args.transport {
             Transport::Stdio => mcp::serve().await,
             Transport::StreamableHttp => {
-                let address = SocketAddr::new(args.host, args.port);
+                let address = SocketAddr::new(args.http_host, args.http_port);
                 let config = mcp::http::HttpConfig {
                     allowed_hosts: args.allowed_host,
                     allowed_origins: args.allowed_origin,
@@ -73,5 +73,20 @@ async fn main() -> Result<()> {
             }
         },
         Some(Command::Login { port, store_id }) => login::run(port, &store_id).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_login_accepts_the_chrome_debug_port_flag() {
+        assert!(Cli::try_parse_from(["k-ruoka-mcp", "serve", "--port", "8080"]).is_err());
+        let cli = Cli::try_parse_from(["k-ruoka-mcp", "login", "--port", "9333"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Login { port: 9333, .. })
+        ));
     }
 }

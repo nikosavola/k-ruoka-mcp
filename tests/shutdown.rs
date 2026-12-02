@@ -59,10 +59,17 @@ fn http_without_stdin_serves_health_and_handles_sigterm() {
     let profile = scratch_profile(&format!("http-{}", std::process::id()));
     let mut child = ChildGuard(
         Command::new(env!("CARGO_BIN_EXE_k-ruoka-mcp"))
-            .args(["serve", "--transport", "streamable-http", "--port", "0"])
+            .args([
+                "serve",
+                "--transport",
+                "streamable-http",
+                "--http-host",
+                "127.0.0.1",
+                "--http-port",
+                "0",
+            ])
             .env("K_RUOKA_PROFILE", &profile)
             .env("K_RUOKA_CHROME", "/no-such-k-ruoka-test-browser")
-            .env("K_RUOKA_HTTP_HOST", "127.0.0.1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

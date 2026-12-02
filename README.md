@@ -240,7 +240,7 @@ provide a remote browser viewer or automate credentials/MFA.
 The default remains stdio. To serve MCP over HTTP instead:
 
 ```sh
-k-ruoka-mcp serve --transport streamable-http --host 127.0.0.1 --port 8080
+k-ruoka-mcp serve --transport streamable-http --http-host 127.0.0.1 --http-port 8080
 ```
 
 `POST /mcp` uses the SDK's stateless transport and JSON responses. It does not issue
@@ -254,8 +254,8 @@ signed in. Use it for process readiness/liveness, not account authentication.
 
 | Option | Environment variable | Default |
 | --- | --- | --- |
-| `--host` | `K_RUOKA_HTTP_HOST` | `127.0.0.1` |
-| `--port` | `K_RUOKA_HTTP_PORT` | `8080` |
+| `--http-host` | `K_RUOKA_HTTP_HOST` | `127.0.0.1` |
+| `--http-port` | `K_RUOKA_HTTP_PORT` | `8080` |
 | `--allowed-host` (repeatable) | `K_RUOKA_ALLOWED_HOSTS` (comma-separated) | SDK loopback hosts |
 | `--allowed-origin` (repeatable) | `K_RUOKA_ALLOWED_ORIGINS` (comma-separated) | Reject every present Origin |
 
@@ -274,7 +274,7 @@ docker build -f docker/Dockerfile -t k-ruoka-mcp:http .
 docker run --rm \
   -v k-ruoka-profile:/home/k-ruoka/.local/share/k-ruoka-mcp \
   -p 127.0.0.1:8080:8080 \
-  k-ruoka-mcp:http serve --transport streamable-http --host 0.0.0.0
+  k-ruoka-mcp:http serve --transport streamable-http --http-host 0.0.0.0
 ```
 
 For ChatGPT or another remote client, put the listener behind an HTTPS proxy with
