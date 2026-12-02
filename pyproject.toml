@@ -16,7 +16,7 @@
 
 [project]
 name = "k-ruoka-mcp"
-description = "MCP server for managing a K-Ruoka shopping cart for one K-Plussa account"
+description = "MCP server that lets an AI assistant manage the shopping cart of your own K-Ruoka account"
 readme = "README.md"
 # uv only needs an interpreter to build the environment it runs the binary in; nothing
 # here executes Python. The floor is therefore about what uv supports, not about us.
@@ -56,6 +56,7 @@ dynamic = ["version"]
 
 [project.urls]
 Changelog = "https://github.com/nikosavola/k-ruoka-mcp/releases"
+Documentation = "https://github.com/nikosavola/k-ruoka-mcp#readme"
 Issues = "https://github.com/nikosavola/k-ruoka-mcp/issues"
 Repository = "https://github.com/nikosavola/k-ruoka-mcp/"
 

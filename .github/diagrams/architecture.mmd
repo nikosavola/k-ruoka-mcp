@@ -1,0 +1,9 @@
+flowchart LR
+    A[AI Assistant<br>MCP Client] <-->|JSON-RPC| B(k-ruoka-mcp)
+
+    subgraph Browser Context
+        B <-->|CDP WebSocket| C[Google Chrome]
+        D[(Profile & Cookies)] -.->|Auth| C
+    end
+
+    C <-->|"same-origin fetch()"| E[K-Ruoka API<br>Cloudflare]

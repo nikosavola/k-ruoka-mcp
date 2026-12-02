@@ -7,7 +7,7 @@ edition = "2024"
 # number would rot the first time a dependency moved. Edition 2024 alone would only need
 # 1.85.
 rust-version = "1.88"
-description = "MCP server for managing a K-Ruoka shopping cart for one K-Plussa account"
+description = "MCP server that lets an AI assistant manage the shopping cart of your own K-Ruoka account"
 # Left at the README rather than defaulting to docs.rs. `src/lib.rs` is public only so the
 # integration tests can reach it; docs.rs would publish that as though it were an API to
 # program against, and there is nothing here to call from Rust.
