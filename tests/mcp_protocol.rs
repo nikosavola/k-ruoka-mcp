@@ -19,9 +19,9 @@ mod support;
 
 use serde_json::json;
 use support::{
-    BANANA, Failure, LOOSE_MINCE, MockApi, MockLogin, NO_OFFERS_STORE, OFFER_COFFEE_A,
-    OFFER_COFFEE_B, PHANTOM, STORE, call_tool, connect, connect_with_login,
-    connect_with_store_path, try_call_tool,
+    BANANA, Failure, LOCAL_BREAD, LOOSE_MINCE, MockApi, MockLogin, NO_OFFERS_STORE, OFFER_COFFEE_A,
+    OFFER_COFFEE_B, ORDER_NEW, ORDER_OLD, PHANTOM, PII_SENTINELS, SALAD, STORE, call_tool, connect,
+    connect_with_login, connect_with_store_path, try_call_tool,
 };
 
 // ---------------------------------------------------------------------------
@@ -62,7 +62,9 @@ async fn advertises_itself_and_its_tools() -> anyhow::Result<()> {
             "cancel_login",
             "clear_cart",
             "get_cart",
+            "get_order",
             "get_personal_offers",
+            "list_orders",
             "login_status",
             "remove_from_cart",
             "search_products",
@@ -113,6 +115,9 @@ async fn tool_schemas_mark_the_right_arguments_required() -> anyhow::Result<()> 
     assert_eq!(required(&schema_of("remove_from_cart")), ["item_id"]);
     // set_default_store always requires a store_id.
     assert_eq!(required(&schema_of("set_default_store")), ["store_id"]);
+    assert_eq!(required(&schema_of("list_orders")), [] as [&str; 0]);
+    // Omitting order_id means the newest order.
+    assert_eq!(required(&schema_of("get_order")), [] as [&str; 0]);
 
     // The itemId-is-not-an-EAN warning has to be on the tools that take one, since
     // that is the mistake a caller is most likely to make.
@@ -343,6 +348,231 @@ async fn get_personal_offers_with_none_returns_an_empty_list() -> anyhow::Result
     .await
     .unwrap_or_else(|e| panic!("get_personal_offers failed: {e}"));
     assert_eq!(found["offers"], json!([]), "{found}");
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Order history
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn list_orders_lists_newest_first_without_items() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+
+    let found = call_tool(&client, "list_orders", json!({}))
+        .await
+        .unwrap_or_else(|e| panic!("list_orders failed: {e}"));
+    let orders = found["orders"].as_array().expect("orders array");
+    assert_eq!(orders.len(), 2, "{found}");
+
+    let newest = &orders[0];
+    assert_eq!(newest["orderId"], ORDER_NEW);
+    assert_eq!(newest["status"], "ORDER_RECEIVED");
+    assert_eq!(newest["isEditable"], true);
+    assert_eq!(newest["storeId"], STORE);
+    assert_eq!(newest["deliveryStart"], "2026-11-21T08:00:00+02:00");
+    assert_eq!(newest["totalPrice"], 42.5);
+    assert!(newest.get("items").is_none(), "{newest}");
+    assert_eq!(orders[1]["orderId"], ORDER_OLD);
+    // A short page is the only end-of-list signal the endpoint gives.
+    assert!(found.get("nextOffset").is_none(), "{found}");
+
+    assert!(api.mutations().is_empty(), "{:?}", api.mutations());
+    let calls = api.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].method, "GET");
+    assert_eq!(
+        calls[0].path,
+        "/kr-api/v2/shoppinghistory?offset=0&limit=10"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_orders_offers_the_next_page_when_this_one_is_full() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+
+    let first = call_tool(&client, "list_orders", json!({"limit": 1}))
+        .await
+        .unwrap_or_else(|e| panic!("list_orders failed: {e}"));
+    assert_eq!(first["orders"][0]["orderId"], ORDER_NEW);
+    assert_eq!(first["nextOffset"], 1, "{first}");
+
+    let second = call_tool(&client, "list_orders", json!({"limit": 1, "offset": 1}))
+        .await
+        .unwrap_or_else(|e| panic!("list_orders failed: {e}"));
+    assert_eq!(second["orders"][0]["orderId"], ORDER_OLD);
+    assert_eq!(
+        api.calls()[1].path,
+        "/kr-api/v2/shoppinghistory?offset=1&limit=1"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn get_order_returns_items_ready_for_add_to_cart() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+
+    let order = call_tool(&client, "get_order", json!({"order_id": ORDER_OLD}))
+        .await
+        .unwrap_or_else(|e| panic!("get_order failed: {e}"));
+    assert_eq!(order["orderId"], ORDER_OLD);
+    assert_eq!(order["status"], "ORDER_DELIVERED");
+    assert_eq!(order["storeId"], STORE);
+
+    let items = order["items"].as_array().expect("items array");
+    assert_eq!(items.len(), 2, "{order}");
+    let salad = &items[0];
+    assert_eq!(salad["ean"], SALAD);
+    assert_eq!(salad["name"], "Pirkka Provence salaattisekoitus 150 g");
+    assert_eq!(salad["amount"], 2.0);
+    assert_eq!(salad["unit"], "kpl");
+    assert_eq!(salad["allowSubstitutes"], false);
+    assert_eq!(salad["price"], 1.99);
+    assert!(salad.get("localStoreId").is_none(), "{salad}");
+
+    // Empty localizedName: falls back to the plain name. Store-local: carries the id
+    // add_to_cart needs.
+    let bread = &items[1];
+    assert_eq!(bread["ean"], LOCAL_BREAD);
+    assert_eq!(bread["name"], "Leipomon ruisleipa");
+    assert_eq!(bread["localStoreId"], STORE);
+
+    let calls = api.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].method, "GET");
+    assert_eq!(
+        calls[0].path,
+        format!("/kr-api/v2/shoppinghistory/{ORDER_OLD}")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn get_order_without_an_id_reads_the_newest() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+
+    let order = call_tool(&client, "get_order", json!({}))
+        .await
+        .unwrap_or_else(|e| panic!("get_order failed: {e}"));
+    assert_eq!(order["orderId"], ORDER_NEW);
+    assert_eq!(order["items"].as_array().map(Vec::len), Some(2));
+
+    let paths: Vec<_> = api.calls().into_iter().map(|c| c.path).collect();
+    assert_eq!(
+        paths,
+        [
+            "/kr-api/v2/shoppinghistory?offset=0&limit=1".to_string(),
+            format!("/kr-api/v2/shoppinghistory/{ORDER_NEW}"),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn get_order_with_no_orders_says_so() -> anyhow::Result<()> {
+    let (client, _) = connect(MockApi::new().without_orders()).await?;
+    match try_call_tool(&client, "get_order", json!({})).await {
+        Err(Failure::ToolError(text)) => assert!(text.contains("no past web orders"), "{text}"),
+        other => panic!("expected an isError result, got {other:?}"),
+    }
+    Ok(())
+}
+
+/// Measured live: an id the account does not have is a bare 404.
+#[tokio::test]
+async fn get_order_with_an_unknown_id_points_at_list_orders() -> anyhow::Result<()> {
+    let (client, _) = connect(MockApi::new()).await?;
+    match try_call_tool(&client, "get_order", json!({"order_id": "ZZZZZZZZ"})).await {
+        Err(Failure::ToolError(text)) => {
+            assert!(
+                text.contains("ZZZZZZZZ") && text.contains("list_orders"),
+                "{text}"
+            );
+        }
+        other => panic!("expected an isError result, got {other:?}"),
+    }
+    Ok(())
+}
+
+/// The id goes into the URL path, so it must not be able to change which URL is read.
+#[tokio::test]
+async fn get_order_escapes_the_id() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let _ = try_call_tool(
+        &client,
+        "get_order",
+        json!({"order_id": "../basket/active"}),
+    )
+    .await;
+    assert_eq!(
+        api.calls()[0].path,
+        "/kr-api/v2/shoppinghistory/..%2Fbasket%2Factive"
+    );
+    Ok(())
+}
+
+/// The live history responses carry the account's name, address, phone, Plussa card,
+/// payment instrument and delivery note. The fixture plants a sentinel in each, and
+/// none may show up anywhere in what a client receives, text or structured.
+#[tokio::test]
+async fn order_tools_never_return_personal_details() -> anyhow::Result<()> {
+    use rmcp::model::CallToolRequestParams;
+
+    let (client, _) = connect(MockApi::new()).await?;
+    for (tool, args) in [
+        ("list_orders", json!({})),
+        ("get_order", json!({})),
+        ("get_order", json!({"order_id": ORDER_OLD})),
+    ] {
+        let params =
+            CallToolRequestParams::new(tool).with_arguments(args.as_object().unwrap().clone());
+        let result = client.call_tool(params).await?;
+        assert_ne!(result.is_error, Some(true), "{tool}: {result:?}");
+        let wire = serde_json::to_string(&result)?;
+        for sentinel in PII_SENTINELS {
+            assert!(!wire.contains(sentinel), "{tool} leaked {sentinel}: {wire}");
+        }
+    }
+    Ok(())
+}
+
+/// The motivating request: "add the same salad mix as last time".
+#[tokio::test]
+async fn an_item_from_the_last_order_can_be_added_back() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+
+    let order = call_tool(&client, "get_order", json!({}))
+        .await
+        .unwrap_or_else(|e| panic!("get_order failed: {e}"));
+    let salad = order["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["name"].as_str().unwrap().contains("salaattisekoitus"))
+        .expect("salad in the last order")
+        .clone();
+
+    let cart = call_tool(
+        &client,
+        "add_to_cart",
+        json!({
+            "store_id": order["storeId"],
+            "ean": salad["ean"],
+            "quantity": salad["amount"],
+            "unit": salad["unit"],
+        }),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("add_to_cart failed: {e}"));
+    let line = cart["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["ean"] == SALAD)
+        .unwrap_or_else(|| panic!("salad not in cart: {cart}"));
+    assert_eq!(line["amount"], 2.0);
+    assert_eq!(api.mutations().len(), 1);
     Ok(())
 }
 

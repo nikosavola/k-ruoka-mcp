@@ -67,7 +67,7 @@ build-backend = "maturin"
 # Only what actually trips: "unparseable" is a valid spelling that codespell dislikes.
 # Add to this list when a real false positive appears rather than up front -- the Finnish
 # in the notes and fixtures turns out not to bother it.
-ignore-words-list = "unparseable"
+ignore-words-list = "unparseable,provence"
 skip = "./target,./dist,./Cargo.lock,./.jj,./.git,README.fi.md,README.sv.md"
 
 [tool.maturin]

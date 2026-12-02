@@ -43,6 +43,25 @@ pub const OFFER_COFFEE_B: &str = "6420101887647";
 /// measured against a fresh, never-logged-in profile: `200 {"offers": []}`.
 pub const NO_OFFERS_STORE: &str = "N000";
 
+/// Synthetic order ids. The newest is still undelivered, as the newest real one was
+/// when the endpoint was measured.
+pub const ORDER_NEW: &str = "A1B2C3D4";
+pub const ORDER_OLD: &str = "E5F6G7H8";
+/// The salad mix from the motivating request. A public product barcode.
+pub const SALAD: &str = "6410405055194";
+/// A store-local bakery product, which `add_to_cart` needs `local_store_id` for.
+pub const LOCAL_BREAD: &str = "2000123400001";
+/// Planted in every personal field the live history endpoint returns. None of them may
+/// ever reach a tool result.
+pub const PII_SENTINELS: [&str; 6] = [
+    "SENTINEL-FIRST",
+    "SENTINEL-EMAIL@example.com",
+    "SENTINEL-STREET 1",
+    "SENTINEL-PLUSSA",
+    "SENTINEL-INSTRUMENT",
+    "SENTINEL-DOORCODE",
+];
+
 /// One recorded request.
 #[derive(Debug, Clone)]
 pub struct Call {
@@ -90,6 +109,7 @@ struct State {
     /// Event types to record, answer 200 to, and then ignore. K-Ruoka's signature
     /// move: success with nothing changed.
     deaf_to: Vec<&'static str>,
+    no_orders: bool,
 }
 
 #[derive(Clone, Default)]
@@ -132,6 +152,12 @@ impl MockApi {
     /// the *result* is indistinguishable from one that checks the status.
     pub fn deaf_to(self, event_type: &'static str) -> Self {
         self.state.lock().unwrap().deaf_to.push(event_type);
+        self
+    }
+
+    /// An account that has never ordered online.
+    pub fn without_orders(self) -> Self {
+        self.state.lock().unwrap().no_orders = true;
         self
     }
 
@@ -430,6 +456,10 @@ impl KrApi for MockApi {
             }));
         }
 
+        if let Some(rest) = path.strip_prefix("/kr-api/v2/shoppinghistory") {
+            return shopping_history(rest, state.no_orders);
+        }
+
         if path.starts_with("/kr-api/basket/by-id/")
             && let Some(events) = body
         {
@@ -636,4 +666,107 @@ pub async fn call_tool(
     try_call_tool(client, name, args)
         .await
         .map_err(|f| f.text().to_string())
+}
+
+/// Each order carries the personal fields the live one does, filled with
+/// [`PII_SENTINELS`], so a test can prove none of them leak.
+fn order_json(id: &str, status: &str, editable: bool, with_items: bool) -> Value {
+    let mut order = json!({
+        "orderId": id,
+        "createdAt": "2026-11-20T08:13:46.862Z",
+        "updatedAt": "2026-11-20T08:13:46.862Z",
+        "cutOffTime": "2026-11-20T20:00:00+02:00",
+        "orderStatus": status,
+        "isEditable": editable,
+        "deliveryMethod": "homeDelivery",
+        "deliveryPrice": 7.9,
+        "deliveryTime": {
+            "allowAlcohol": true, "areaId": 1,
+            "deliveryStart": "2026-11-21T08:00:00+02:00",
+            "deliveryEnd": "2026-11-21T10:00:00+02:00",
+        },
+        "storeId": STORE,
+        "storeName": STORE_NAME,
+        "totalPrice": 42.5,
+        "lang": "fi",
+        "shoppingListName": "",
+        "ageVerificationRequired": false,
+        "messageToDelivery": PII_SENTINELS[5],
+        "paymentInfo": {
+            "marketPayInstrumentId": PII_SENTINELS[4],
+            "paymentMethod": "card",
+            "usePlussaraha": false,
+        },
+        "userInfo": {
+            "firstName": PII_SENTINELS[0], "lastName": PII_SENTINELS[0],
+            "email": PII_SENTINELS[1], "phoneNumber": PII_SENTINELS[0],
+            "streetAddress": PII_SENTINELS[2], "zipCode": "00100", "city": "Helsinki",
+            "plussaCard": PII_SENTINELS[3],
+        },
+    });
+    if with_items {
+        order["deliveryItemEan"] = json!("2000000000017");
+        order["deliveryReservationId"] = json!("res-1");
+        order["items"] = json!([
+            {
+                "ean": SALAD,
+                "name": "Pirkka Provence salaattisekoitus 150 g",
+                "localizedName": {"finnish": "Pirkka Provence salaattisekoitus 150 g"},
+                "amountInfo": {"amount": 2, "unit": "kpl"},
+                "allowSubstitutes": false,
+                "available": true, "isAvailable": true,
+                "isUtility": false, "nonExisting": false,
+                "visiblePrice": 1.99, "visiblePriceUnit": "kpl",
+                "rawProduct": {"ean": SALAD, "store": {"id": STORE, "isLocal": false}},
+            },
+            {
+                "ean": LOCAL_BREAD,
+                "name": "Leipomon ruisleipa",
+                "localizedName": {},
+                "amountInfo": {"amount": 1, "unit": "kpl"},
+                "allowSubstitutes": true,
+                "available": true, "isAvailable": true,
+                "visiblePrice": 3.49,
+                "rawProduct": {"ean": LOCAL_BREAD, "store": {"id": STORE, "isLocal": true}},
+            },
+        ]);
+    }
+    order
+}
+
+/// `rest` is what follows `/kr-api/v2/shoppinghistory` in the path.
+fn shopping_history(rest: &str, no_orders: bool) -> Result<Value, ApiError> {
+    let all = if no_orders {
+        vec![]
+    } else {
+        vec![
+            (ORDER_NEW, "ORDER_RECEIVED", true),
+            (ORDER_OLD, "ORDER_DELIVERED", false),
+        ]
+    };
+    if let Some(id) = rest.strip_prefix('/') {
+        return all
+            .iter()
+            .find(|(o, ..)| *o == id)
+            .map(|(o, status, editable)| order_json(o, status, *editable, true))
+            .ok_or(ApiError::Api {
+                status: 404,
+                message: "Not Found".into(),
+            });
+    }
+    let param = |name: &str| -> usize {
+        rest.trim_start_matches('?')
+            .split('&')
+            .find_map(|kv| kv.strip_prefix(&format!("{name}=")))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    };
+    let (offset, limit) = (param("offset"), param("limit"));
+    let data: Vec<Value> = all
+        .iter()
+        .skip(offset)
+        .take(if limit == 0 { 20 } else { limit })
+        .map(|(o, status, editable)| order_json(o, status, *editable, false))
+        .collect();
+    Ok(json!({ "offset": offset, "limit": limit, "data": data }))
 }

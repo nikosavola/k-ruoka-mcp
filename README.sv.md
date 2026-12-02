@@ -106,6 +106,8 @@ Alla korgverktyg tar ett `store_id`, eftersom en korg hör till en butik. Till e
 | `search_products` | Endast läsning. Hittar EAN-koder utifrån namn, vilket är vad `add_to_cart` behöver. Sök på finska. |
 | `search_stores` | Endast läsning. Hittar det `store_id` som övriga verktyg behöver. |
 | `get_personal_offers` | Endast läsning. Kontots egna OmaPlussa-förmåner. Alla hittills observerade förmåner låg redan på Plussa-kortet -- skicka en tillgänglig listad EAN till `add_to_cart` för att lösa in den. |
+| `list_orders` | Endast läsning. Kontots tidigare webbeställningar, nyaste först, med datum, status, butik och summa. Skicka ett `orderId` till `get_order` för att se varorna. |
+| `get_order` | Endast läsning. En tidigare beställning med varor, eller den senaste om `order_id` utelämnas. Varje vara har den `ean`, mängd och enhet som `add_to_cart` behöver för att beställa den igen. |
 | `get_cart` | Endast läsning. Enda källan till `itemId`-värden. |
 | `add_to_cart` | Med EAN-kod. `quantity` är det slutliga antalet, inte ett tillägg. |
 | `update_cart_item` | Sätter exakt antal. 0 tar bort varan. |
