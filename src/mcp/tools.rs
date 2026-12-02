@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use rmcp::handler::server::wrapper::{Json, Parameters};
-use rmcp::model::{ContentBlock, Implementation, IntoContents, ServerCapabilities, ServerInfo};
+use rmcp::model::{ContentBlock, Implementation, IntoContents, ServerCapabilities, ServerConfig};
 use rmcp::{
     ServerHandler, handler::server::router::tool::ToolRouter, schemars, tool, tool_handler,
     tool_router,
@@ -735,10 +735,10 @@ impl CartServer {
     reason = "the handler signatures come from #[tool_handler]"
 )]
 impl ServerHandler for CartServer {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
-            // Without this the server introduces itself as "rmcp" 3.0.1 -- rmcp's
-            // `from_build_env` reads CARGO_CRATE_NAME from inside its own crate.
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            // Without this the server introduces itself as "rmcp" at rmcp's own version,
+            // since `from_build_env` reads CARGO_CRATE_NAME from inside its own crate.
             // This string is what MCP clients display.
             .with_server_info(Implementation::new(
                 env!("CARGO_PKG_NAME"),
