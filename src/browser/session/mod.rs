@@ -850,6 +850,7 @@ mod tests {
                 .unwrap()
         );
         drop(activity);
+        assert_eq!(session.active_browser_ops.load(Ordering::Relaxed), 0);
 
         let _ = std::fs::remove_dir_all(&profile);
     }

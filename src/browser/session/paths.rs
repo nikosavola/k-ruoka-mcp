@@ -78,3 +78,33 @@ pub(super) fn platform_data_dir() -> Result<PathBuf> {
         .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("AppData/Local")))
         .context("neither LOCALAPPDATA nor USERPROFILE is set")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_store_sits_beside_the_profile() {
+        assert_eq!(
+            default_store_path(Path::new("/data/k-ruoka-mcp/profile")),
+            Path::new("/data/k-ruoka-mcp/default_store")
+        );
+    }
+
+    /// The profile holds a live login, so a group- or world-readable one is tightened.
+    #[cfg(unix)]
+    #[test]
+    fn a_readable_profile_dir_is_made_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("k-ruoka-private-dir-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        ensure_private_dir(&dir).unwrap();
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(mode & 0o777, 0o700);
+    }
+}

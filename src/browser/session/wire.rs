@@ -368,4 +368,38 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(json).expect("valid JSON literal");
         assert_eq!(parsed[0]["itemId"], hostile);
     }
+
+    /// Either sign of HTML is enough on a status Cloudflare serves: a header without a
+    /// `<` body, or a `<` body under some other content type.
+    #[test]
+    fn either_html_signal_counts_on_a_cloudflare_status() {
+        for response in [
+            raw(503, "Service unavailable", "text/html", None),
+            raw(
+                403,
+                "<html><body>Forbidden</body></html>",
+                "text/plain",
+                None,
+            ),
+        ] {
+            assert!(matches!(
+                classify(response),
+                Err(ApiError::Cloudflare { .. })
+            ));
+        }
+    }
+
+    /// A challenge marker in a failed response is a block whatever the status or type.
+    #[test]
+    fn a_challenge_marker_alone_marks_a_failure_as_a_block() {
+        assert!(matches!(
+            classify(raw(
+                502,
+                "see cdn-cgi/challenge-platform",
+                "text/plain",
+                None
+            )),
+            Err(ApiError::Cloudflare { .. })
+        ));
+    }
 }

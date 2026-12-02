@@ -244,4 +244,18 @@ mod tests {
             assert_eq!(on_shop_origin(url), *expected, "url: {url}");
         }
     }
+
+    /// A page with text on some other origin, such as a redirect away from the shop,
+    /// has not arrived.
+    #[test]
+    fn a_page_on_another_origin_is_not_ready() {
+        assert_eq!(
+            clearance_step("https://example.com", Some("Welcome"), false, false),
+            ClearanceStep::KeepWaiting
+        );
+        assert_eq!(
+            clearance_step(SHOP_ORIGIN, Some("   "), false, false),
+            ClearanceStep::KeepWaiting
+        );
+    }
 }

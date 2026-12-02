@@ -253,4 +253,13 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn the_version_token_is_the_first_dotted_number() {
+        assert_eq!(
+            first_version_token("Google Chrome. 150.0.7871.181 ").as_deref(),
+            Some("150.0.7871.181")
+        );
+        assert_eq!(first_version_token("Chromium 150 beta"), None);
+    }
 }
