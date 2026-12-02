@@ -26,6 +26,7 @@ removes one item in a real cart, so it asks for confirmation and is gated behind
 
 ```bash
 just pre-commit
+just deny        # advisories, licences and duplicate crates, per deny.toml
 ```
 
 The lint policy lives in `[lints]` in `Cargo.toml`: Clippy's pedantic group plus a few

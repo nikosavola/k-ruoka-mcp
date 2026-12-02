@@ -64,6 +64,11 @@ fmt:
 lint:
     cargo clippy --all-targets --all-features -- -D warnings
 
+# Known vulnerabilities, licences, duplicate crates and sources, per deny.toml
+[group('lint')]
+deny:
+    cargo deny check
+
 # --- Testing ---
 
 # The hermetic suite: no network, no Chrome
