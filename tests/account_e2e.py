@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.9"
+# dependencies = []
+# ///
 """Account-level end-to-end checks: the claims a scratch profile cannot reach.
 
 The rest of the test suite deliberately never touches a real account, so nothing else
