@@ -148,6 +148,8 @@ Linuxissa esimerkiksi kansioon `~/.local/share/k-ruoka-mcp/profile`. Muuttuja
 Chrome käynnistyy vasta ensimmäisellä työkalukutsulla, joten palvelin ei kuormita konetta,
 ennen kuin käytät sitä.
 
+Etäasiakkaiden asetukset löytyvät [englanninkielisestä Streamable HTTP -ohjeesta](README.md#remote-clients-streamable-http).
+
 ## Työkalut
 
 | Työkalu | Mitä se tekee |

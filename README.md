@@ -137,6 +137,39 @@ password.** Run `login` again when the session expires.
 
 Chrome starts only on the first tool call, so the server costs nothing until you use it.
 
+## Remote clients (Streamable HTTP)
+
+The default remains stdio. To serve MCP over HTTP instead:
+
+```sh
+k-ruoka-mcp serve --transport streamable-http --http-host 127.0.0.1 --http-port 8080
+```
+
+`POST /mcp` uses the SDK's stateless transport and JSON responses. It does not issue
+an MCP session id or offer a standalone GET/SSE stream. Each request shares the
+same account, browser, login flow and default store. Disconnecting a client does
+not stop the server. After a replica restart, clients can initialize again without
+depending on an old in-memory transport session.
+
+`GET /healthz` returns 200 without opening Chrome or checking whether K-Ruoka is
+signed in. Use it for process readiness/liveness, not account authentication.
+
+| Option | Environment variable | Default |
+| --- | --- | --- |
+| `--transport` | `K_RUOKA_TRANSPORT` | `stdio` |
+| `--http-host` | `K_RUOKA_HTTP_HOST` | `127.0.0.1` |
+| `--http-port` | `K_RUOKA_HTTP_PORT` | `8080` |
+| `--allowed-host` (repeatable) | `K_RUOKA_ALLOWED_HOSTS` (comma-separated) | SDK loopback hosts |
+| `--allowed-origin` (repeatable) | `K_RUOKA_ALLOWED_ORIGINS` (comma-separated) | Reject every present Origin |
+
+The Docker image runs `serve` by default, so setting `K_RUOKA_TRANSPORT=streamable-http`
+and `K_RUOKA_HTTP_HOST=0.0.0.0` enables HTTP without overriding its command.
+
+Run the listener behind an authenticating HTTPS proxy for remote access. The proxy
+must authorize each MCP request. All callers share one browser profile and account.
+Keep the browser login port private. For the proposed Azure deployment and its
+open validation questions, see [issue #51](https://github.com/nikosavola/k-ruoka-mcp/issues/51).
+
 ## Tools
 
 | Tool | What it does |
