@@ -244,7 +244,7 @@ pub struct CartServer {
     store_path: Option<Arc<PathBuf>>,
     /// Read by the `#[tool_handler]`-generated `call_tool`/`list_tools`, which
     /// dead-code analysis does not see through.
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "read only by the macro-generated handlers")]
     tool_router: ToolRouter<Self>,
 }
 
@@ -274,6 +274,7 @@ impl CartServer {
     /// `set_default_store` will write to this file so the value survives restarts. On
     /// construction the file is read (if it exists) and used as the initial default.
     /// `K_RUOKA_DEFAULT_STORE` is read as a fallback when no file exists yet.
+    #[must_use]
     pub fn with_default_store_path(self, path: PathBuf) -> Self {
         // File takes precedence; env var is a bootstrap fallback for first-run.
         let initial = read_default_store(&path)
@@ -729,6 +730,10 @@ impl CartServer {
 }
 
 #[tool_handler]
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "the handler signatures come from #[tool_handler]"
+)]
 impl ServerHandler for CartServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo::new(ServerCapabilities::builder().enable_tools().build())

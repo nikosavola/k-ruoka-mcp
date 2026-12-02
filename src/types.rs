@@ -62,6 +62,7 @@ impl BasketItem {
     /// risk rejecting valid adds. Observed live -- two real EANs carried
     /// `[attributes, availability, category, soldBy]`, the phantom only
     /// `[availability]`.
+    #[must_use]
     pub fn is_known_product(&self) -> bool {
         self.product_details.attributes.is_some()
     }
@@ -86,6 +87,7 @@ pub struct LocalizedName {
 }
 
 impl LocalizedName {
+    #[must_use]
     pub fn best(&self) -> String {
         self.finnish
             .clone()
@@ -162,6 +164,7 @@ impl UserInfo {
     ///
     /// The only reliable signal: an anonymous caller gets a perfectly valid basket
     /// rather than a 401, so a successful call proves nothing.
+    #[must_use]
     pub fn display(&self) -> Option<String> {
         if self.email.is_empty() && self.first_name.is_empty() && self.last_name.is_empty() {
             return None;
