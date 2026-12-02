@@ -450,6 +450,20 @@ mod tests {
         }
     }
 
+    /// The rewrite blames the store id, so only K-Ruoka's own store error may get it.
+    /// Another 422 keeps its message.
+    #[test]
+    fn a_422_about_something_else_keeps_its_message() {
+        let raw = ApiError::Api {
+            status: 422,
+            message: r#"{"name":"InvalidAmountError","message":"Invalid amount"}"#.into(),
+        };
+        match clarify_store_error(raw, "N137") {
+            ApiError::Api { message, .. } => assert!(message.contains("InvalidAmountError")),
+            other => panic!("expected an Api error, got {other:?}"),
+        }
+    }
+
     /// Other errors must pass through untouched -- notably `AuthExpired`, which the
     /// caller needs to see as itself.
     #[test]

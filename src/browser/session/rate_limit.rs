@@ -51,7 +51,15 @@ impl RateLimiter {
 /// The live suites deliberately do not set it: a limiter only ever run at a test value is
 /// one nobody has exercised. Costs them ~17 s.
 pub(super) fn min_request_interval() -> Duration {
-    let Ok(raw) = std::env::var("K_RUOKA_MIN_REQUEST_INTERVAL_MS") else {
+    interval_from(
+        std::env::var("K_RUOKA_MIN_REQUEST_INTERVAL_MS")
+            .ok()
+            .as_deref(),
+    )
+}
+
+fn interval_from(raw: Option<&str>) -> Duration {
+    let Some(raw) = raw else {
         return DEFAULT_MIN_REQUEST_INTERVAL;
     };
     if let Ok(ms) = raw.trim().parse::<u64>() {
@@ -119,5 +127,19 @@ mod tests {
             "{:?}",
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn an_unparseable_interval_keeps_the_default_limit() {
+        assert_eq!(interval_from(None), DEFAULT_MIN_REQUEST_INTERVAL);
+        assert_eq!(interval_from(Some(" 250 ")), Duration::from_millis(250));
+        assert_eq!(interval_from(Some("0")), Duration::ZERO);
+        for typo in ["", "500ms", "-1", "fast"] {
+            assert_eq!(
+                interval_from(Some(typo)),
+                DEFAULT_MIN_REQUEST_INTERVAL,
+                "{typo:?}"
+            );
+        }
     }
 }
