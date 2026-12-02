@@ -10,7 +10,7 @@
 //! It now runs those measurements *through `Session`*, the same code the server
 //! uses, rather than its own copy of the launch arguments and User-Agent logic.
 //! That keeps "reproduce with `cargo run --bin spike`" honest as
-//! `session.rs` evolves — a private copy would drift and quietly stop testing what
+//! `browser/session` evolves — a private copy would drift and quietly stop testing what
 //! actually ships.
 //!
 //!   cargo run --bin spike -- [--head] [profile-dir]
@@ -111,7 +111,7 @@ async fn main() -> Result<()> {
             started.elapsed(),
             basket["id"].as_str().unwrap_or("?"),
             basket["store"]["name"].as_str().unwrap_or("?"),
-            basket["items"].as_array().map_or(0, |a| a.len()),
+            basket["items"].as_array().map_or(0, std::vec::Vec::len),
         );
     }
 

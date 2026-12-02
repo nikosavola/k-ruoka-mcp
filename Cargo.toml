@@ -7,7 +7,7 @@ edition = "2024"
 # number would rot the first time a dependency moved. Edition 2024 alone would only need
 # 1.85.
 rust-version = "1.88"
-description = "MCP server for managing a K-Ruoka shopping cart for one K-Plussa account"
+description = "MCP server that lets an AI assistant manage the shopping cart of your own K-Ruoka account"
 # Left at the README rather than defaulting to docs.rs. `src/lib.rs` is public only so the
 # integration tests can reach it; docs.rs would publish that as though it were an API to
 # program against, and there is nothing here to call from Rust.
@@ -62,7 +62,7 @@ axum = { version = "0.8", default-features = false, features = [
 chromiumoxide = "0.9"
 clap = { version = "4.6.4", features = ["derive", "env"] }
 futures = "0.3.33"
-rmcp = { version = "3", features = [
+rmcp = { version = "3.12", features = [
   "macros",
   "schemars",
   "server",
@@ -73,11 +73,11 @@ schemars = "1.2.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 thiserror = "2.0.19"
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1.54", features = ["full"] }
 tokio-util = "0.7"
 
 [dev-dependencies]
-rmcp = { version = "3", features = [
+rmcp = { version = "3.12", features = [
   "client",
   "transport-streamable-http-client-reqwest"
 ] }
@@ -87,6 +87,24 @@ tower = { version = "0.5", features = ["util"] }
 # killing just the child leaves it holding the profile lock.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# Pedantic as a baseline, plus a few picks from the restriction
+# and nursery groups, which Clippy advises against enabling wholesale.
+[lints.clippy]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+# Nothing here is a Rust API for anyone to call, so these doc sections would have no reader.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+pedantic = { level = "warn", priority = -1 }
+redundant_clone = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+use_self = "warn"
+
+[lints.rust]
+unsafe_code = "deny"
 
 # Drops the symbol table only (release has no DWARF anyway), at the cost of function
 # names in a backtrace. 15.7 MB to 10.6 MB.

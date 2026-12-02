@@ -79,7 +79,7 @@ impl<'a> Catalog<'a> {
     }
 }
 
-fn clamp_limit(limit: Option<u32>) -> u32 {
+pub(crate) fn clamp_limit(limit: Option<u32>) -> u32 {
     limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT)
 }
 
@@ -89,14 +89,18 @@ fn clamp_limit(limit: Option<u32>) -> u32 {
 /// deliberately conservative (unreserved characters only), so anything else -- spaces,
 /// Finnish letters, `?`, `&`, `#`, `/` -- is escaped rather than being able to change
 /// which URL is requested.
-fn percent_encode(value: &str) -> String {
+pub(crate) fn percent_encode(value: &str) -> String {
+    use std::fmt::Write as _;
+
     let mut out = String::with_capacity(value.len());
     for byte in value.as_bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 out.push(*byte as char);
             }
-            other => out.push_str(&format!("%{other:02X}")),
+            other => {
+                let _ = write!(out, "%{other:02X}");
+            }
         }
     }
     out

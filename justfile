@@ -64,6 +64,17 @@ fmt:
 lint:
     cargo clippy --all-targets --all-features -- -D warnings
 
+# Known vulnerabilities, licences, duplicate crates and sources, per deny.toml
+[group('lint')]
+deny:
+    cargo deny check
+
+# Re-renders the README's architecture diagram after editing .github/diagrams/architecture.mmd
+[group('docs')]
+diagram:
+    npx -y @mermaid-js/mermaid-cli@11 -i .github/diagrams/architecture.mmd -o .github/diagrams/architecture-light.svg -t default -b transparent -c .github/diagrams/mermaid.json
+    npx -y @mermaid-js/mermaid-cli@11 -i .github/diagrams/architecture.mmd -o .github/diagrams/architecture-dark.svg -t dark -b transparent -c .github/diagrams/mermaid.json
+
 # --- Testing ---
 
 # The hermetic suite: no network, no Chrome

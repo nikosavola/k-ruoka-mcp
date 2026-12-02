@@ -72,7 +72,7 @@ pub async fn run(debug_port: u16, store_id: &str) -> Result<()> {
         // SingletonLock so nothing can launch against it afterwards. That is also how
         // `start_login`'s cancel path stops it.
         tokio::select! {
-            _ = tokio::time::sleep(POLL_EVERY) => {}
+            () = tokio::time::sleep(POLL_EVERY) => {}
             name = terminate_signal() => {
                 println!("\n{name}, closing the browser.");
                 signalled = true;
@@ -115,13 +115,11 @@ async fn terminate_signal() -> &'static str {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
-        let mut term = match signal(SignalKind::terminate()) {
-            Ok(s) => s,
-            Err(_) => return std::future::pending().await,
+        let Ok(mut term) = signal(SignalKind::terminate()) else {
+            return std::future::pending().await;
         };
-        let mut int = match signal(SignalKind::interrupt()) {
-            Ok(s) => s,
-            Err(_) => return std::future::pending().await,
+        let Ok(mut int) = signal(SignalKind::interrupt()) else {
+            return std::future::pending().await;
         };
         tokio::select! {
             _ = term.recv() => "SIGTERM",
@@ -264,6 +262,10 @@ fn ensure_port_free(port: u16) -> Result<()> {
 /// `xvfb-run` is a Linux answer to a Linux problem (a server with no display). A Mac or a
 /// Windows box running this has a desktop by definition, so `login` just opens a window.
 #[cfg(not(target_os = "linux"))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signature as the Linux version"
+)]
 fn reexec_under_xvfb_if_headless() -> Result<()> {
     Ok(())
 }

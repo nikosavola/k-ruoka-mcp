@@ -48,13 +48,15 @@
 //!   the cart itself. `add_to_cart` takes an EAN and *sets* the quantity, it does not
 //!   add to it.
 //! - `get_personal_offers` -- the account's OmaPlussa-edut offers, read-only.
+//! - `list_orders`, `get_order` -- past web orders and their items, read-only. An
+//!   item's EAN, amount and unit go straight to `add_to_cart` to order it again.
 //! - `auth_status`, `start_login`, `login_status`, `cancel_login` -- signing in through
 //!   the assistant instead of a terminal.
 //!
-//! [README.md](https://github.com/nikosavola/k-ruoka-mcp#readme) has the full tool
-//! reference (argument-by-argument notes, error handling, rate limiting) and the terms
-//! of service this is built to stay inside: **one account, your own, and nothing but
-//! your own cart. No checkout -- nothing here can place an order or spend money.**
+//! [README.md](https://github.com/nikosavola/k-ruoka-mcp#readme) has the tool reference,
+//! the configuration and the terms of service this is built to stay inside: **one
+//! account, your own, and nothing but your own cart. No checkout -- nothing here can
+//! place an order or spend money.**
 //!
 //! # Contributing
 //!

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.9"
+# dependencies = []
+# ///
 """Run a built Docker image and hold an MCP handshake with it.
 
 Companion to smoke_test.py, same handshake and idea against a different artefact. The

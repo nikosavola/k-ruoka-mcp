@@ -16,7 +16,7 @@
 
 [project]
 name = "k-ruoka-mcp"
-description = "MCP server for managing a K-Ruoka shopping cart for one K-Plussa account"
+description = "MCP server that lets an AI assistant manage the shopping cart of your own K-Ruoka account"
 readme = "README.md"
 # uv only needs an interpreter to build the environment it runs the binary in; nothing
 # here executes Python. The floor is therefore about what uv supports, not about us.
@@ -56,6 +56,7 @@ dynamic = ["version"]
 
 [project.urls]
 Changelog = "https://github.com/nikosavola/k-ruoka-mcp/releases"
+Documentation = "https://github.com/nikosavola/k-ruoka-mcp#readme"
 Issues = "https://github.com/nikosavola/k-ruoka-mcp/issues"
 Repository = "https://github.com/nikosavola/k-ruoka-mcp/"
 
@@ -67,7 +68,7 @@ build-backend = "maturin"
 # Only what actually trips: "unparseable" is a valid spelling that codespell dislikes.
 # Add to this list when a real false positive appears rather than up front -- the Finnish
 # in the notes and fixtures turns out not to bother it.
-ignore-words-list = "unparseable"
+ignore-words-list = "unparseable,provence"
 skip = "./target,./dist,./Cargo.lock,./.jj,./.git,README.fi.md,README.sv.md"
 
 [tool.maturin]

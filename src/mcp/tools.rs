@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use rmcp::handler::server::wrapper::{Json, Parameters};
-use rmcp::model::{ContentBlock, Implementation, IntoContents, ServerCapabilities, ServerInfo};
+use rmcp::model::{ContentBlock, Implementation, IntoContents, ServerCapabilities, ServerConfig};
 use rmcp::{
     ServerHandler, handler::server::router::tool::ToolRouter, schemars, tool, tool_handler,
     tool_router,
@@ -14,11 +14,13 @@ use serde::Deserialize;
 use crate::browser::KrApi;
 use crate::browser::basket::Cart;
 use crate::browser::catalog::Catalog;
+use crate::browser::history::History;
 use crate::browser::offers::Offers;
 use crate::browser::session::ApiError;
 use crate::login_flow::{LoginFlow, LoginProgress};
 use crate::types::{
-    CartView, DEFAULT_UNIT, PersonalOffersView, ProductSearchView, StoreSearchView,
+    CartView, DEFAULT_UNIT, OrderListView, OrderSummaryView, OrderView, PersonalOffersView,
+    ProductSearchView, StoreSearchView,
 };
 
 /// Used on argument structs where the caller must always supply a store id.
@@ -92,6 +94,26 @@ pub struct SearchStoresArg {
     pub query: String,
     #[schemars(description = LIMIT_DESC)]
     pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListOrdersArg {
+    #[schemars(
+        description = "How many of the newest orders to skip. Defaults to 0. Pass \
+                              the previous page's nextOffset to page back."
+    )]
+    pub offset: Option<u32>,
+    #[schemars(description = LIMIT_DESC)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetOrderArg {
+    #[schemars(
+        description = "The orderId from list_orders. Omit it to get the newest \
+                              order."
+    )]
+    pub order_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -222,7 +244,7 @@ pub struct CartServer {
     store_path: Option<Arc<PathBuf>>,
     /// Read by the `#[tool_handler]`-generated `call_tool`/`list_tools`, which
     /// dead-code analysis does not see through.
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "read only by the macro-generated handlers")]
     tool_router: ToolRouter<Self>,
 }
 
@@ -252,6 +274,7 @@ impl CartServer {
     /// `set_default_store` will write to this file so the value survives restarts. On
     /// construction the file is read (if it exists) and used as the initial default.
     /// `K_RUOKA_DEFAULT_STORE` is read as a fallback when no file exists yet.
+    #[must_use]
     pub fn with_default_store_path(self, path: PathBuf) -> Self {
         // File takes precedence; env var is a bootstrap fallback for first-run.
         let initial = read_default_store(&path)
@@ -304,6 +327,10 @@ impl CartServer {
 
     fn offers(&self) -> Offers<'_> {
         Offers::new(&*self.api)
+    }
+
+    fn history(&self) -> History<'_> {
+        History::new(&*self.api)
     }
 }
 
@@ -480,6 +507,61 @@ impl CartServer {
     }
 
     #[tool(
+        annotations(
+            title = "List past orders",
+            read_only_hint = true,
+            idempotent_hint = true
+        ),
+        description = "List the account's past web orders, newest first. Read-only. Each \
+                       entry has the order's date, status, store and total, but not its \
+                       items: pass its orderId to get_order for those. Every order seen so \
+                       far was a home delivery or pickup order."
+    )]
+    async fn list_orders(
+        &self,
+        Parameters(arg): Parameters<ListOrdersArg>,
+    ) -> Result<Json<OrderListView>, ToolFailure> {
+        let page = self
+            .history()
+            .list(arg.offset.unwrap_or(0), arg.limit)
+            .await
+            .map_err(to_tool_failure)?;
+        Ok(Json(OrderListView {
+            orders: page.data.iter().map(OrderSummaryView::from).collect(),
+            next_offset: page.next_offset,
+        }))
+    }
+
+    #[tool(
+        annotations(
+            title = "Read past order",
+            read_only_hint = true,
+            idempotent_hint = true
+        ),
+        description = "Read one past web order with its items. Read-only. Omit order_id \
+                       for the newest order, which may still be undelivered: check \
+                       status. To order something again, pass the item's ean, amount and \
+                       unit to add_to_cart, plus localStoreId when the item has one. Add \
+                       it to the order's storeId. For any other store, check the product \
+                       there with search_products first."
+    )]
+    async fn get_order(
+        &self,
+        Parameters(arg): Parameters<GetOrderArg>,
+    ) -> Result<Json<OrderView>, ToolFailure> {
+        let history = self.history();
+        let order = match arg.order_id {
+            Some(id) => history.order(&id).await.map_err(to_tool_failure)?,
+            None => history
+                .latest()
+                .await
+                .map_err(to_tool_failure)?
+                .ok_or_else(|| ToolFailure("This account has no past web orders.".to_string()))?,
+        };
+        Ok(Json(order.into()))
+    }
+
+    #[tool(
         annotations(title = "Search stores", read_only_hint = true, idempotent_hint = true),
         description = "Find K-Ruoka stores by name or place, and get the `store_id` every \
                        other tool needs. Read-only. Check `isWebStore`: a store without an \
@@ -648,11 +730,15 @@ impl CartServer {
 }
 
 #[tool_handler]
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "the handler signatures come from #[tool_handler]"
+)]
 impl ServerHandler for CartServer {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
-            // Without this the server introduces itself as "rmcp" 3.0.1 -- rmcp's
-            // `from_build_env` reads CARGO_CRATE_NAME from inside its own crate.
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            // Without this the server introduces itself as "rmcp" at rmcp's own version,
+            // since `from_build_env` reads CARGO_CRATE_NAME from inside its own crate.
             // This string is what MCP clients display.
             .with_server_info(Implementation::new(
                 env!("CARGO_PKG_NAME"),
@@ -667,7 +753,9 @@ impl ServerHandler for CartServer {
              added by EAN barcode, which `search_products` returns -- search in Finnish, \
              since the catalogue is Finnish. `update_cart_item` and `remove_from_cart` \
              instead take a basket `itemId`, which only exists once an item is in the cart \
-             and is NOT the EAN -- get it from `get_cart`.\n\n\
+             and is NOT the EAN -- get it from `get_cart`. To reorder something \
+             the user bought before, find it with `list_orders` and `get_order`, then pass \
+             its EAN to `add_to_cart`.\n\n\
              If `auth_status` says the session is not signed in, the cart reachable is an \
              anonymous one rather than the user's. Call `start_login` and relay its \
              instructions verbatim, then poll `login_status`. Credentials are never \

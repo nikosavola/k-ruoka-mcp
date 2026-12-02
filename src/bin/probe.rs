@@ -8,13 +8,13 @@
 //!
 //! Flags, both for exercising the recovery paths in `Session::api`:
 //!
-//!   --drop-clearance   delete cf_clearance/__cf_bm from the live page first, so
+//!   --drop-clearance   delete `cf_clearance` and `__cf_bm` from the live page first, so
 //!                      the next API call is made by a legitimate browser with no
 //!                      Cloudflare clearance -- the "long-running serve whose
 //!                      clearance aged out" case, which is otherwise unwaitable.
 //!   --stale-build      seed a wrong X-K-Build-Number, to watch the 409 self-heal.
 //!
-//! Defaults to a scratch profile, not the real login. Override with K_RUOKA_PROFILE.
+//! Defaults to a scratch profile, not the real login. Override with `K_RUOKA_PROFILE`.
 
 use anyhow::Result;
 use chromiumoxide::cdp::browser_protocol::network::DeleteCookiesParams;

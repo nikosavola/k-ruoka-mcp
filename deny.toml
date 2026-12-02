@@ -1,0 +1,20 @@
+# cargo-deny: known vulnerabilities, licences, duplicate crates and where crates come from.
+# `just deny` runs it locally and CI runs it on every push.
+
+[advisories]
+# Unmaintained crates are reported only when this crate depends on them directly, since a
+# transitive one is not ours to swap out.
+unmaintained = "workspace"
+
+[licenses]
+# Permissive licences only, compatible with shipping the binary under Apache-2.0.
+allow = ["Apache-2.0", "Apache-2.0 WITH LLVM-exception", "MIT", "Unicode-3.0"]
+
+[bans]
+# Duplicates come from the dependency tree and are rarely ours to fix, so they only warn.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

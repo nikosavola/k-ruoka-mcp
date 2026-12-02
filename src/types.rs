@@ -62,6 +62,7 @@ impl BasketItem {
     /// risk rejecting valid adds. Observed live -- two real EANs carried
     /// `[attributes, availability, category, soldBy]`, the phantom only
     /// `[availability]`.
+    #[must_use]
     pub fn is_known_product(&self) -> bool {
         self.product_details.attributes.is_some()
     }
@@ -86,6 +87,7 @@ pub struct LocalizedName {
 }
 
 impl LocalizedName {
+    #[must_use]
     pub fn best(&self) -> String {
         self.finnish
             .clone()
@@ -162,6 +164,7 @@ impl UserInfo {
     ///
     /// The only reliable signal: an anonymous caller gets a perfectly valid basket
     /// rather than a 401, so a successful call proves nothing.
+    #[must_use]
     pub fn display(&self) -> Option<String> {
         if self.email.is_empty() && self.first_name.is_empty() && self.last_name.is_empty() {
             return None;
@@ -641,6 +644,223 @@ impl From<PersonalOfferProduct> for PersonalOfferProductView {
             ean: p.product.ean,
             name: p.product.localized_name.best(),
             is_available: p.product.is_available,
+        }
+    }
+}
+
+// --- Order history --------------------------------------------------------------------
+
+/// `GET /kr-api/v2/shoppinghistory`, one page of the account's web orders, newest first.
+///
+/// The live response also carries the account's name, address, phone, Plussa card,
+/// payment instrument and delivery note on every order. They are deliberately not
+/// modelled, so serde drops them and nothing below can pass them on.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OrderHistoryPage {
+    #[serde(default)]
+    pub data: Vec<Order>,
+    /// Not part of the response. Filled in by `History::list`, which knows the limit.
+    #[serde(skip)]
+    pub next_offset: Option<u32>,
+}
+
+/// `GET /kr-api/v2/shoppinghistory/{orderId}` returns the same fields as a list entry plus
+/// `items`, so one type covers both.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Order {
+    pub order_id: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub order_status: Option<String>,
+    #[serde(default)]
+    pub delivery_method: Option<String>,
+    #[serde(default)]
+    pub delivery_time: Option<DeliveryTime>,
+    #[serde(default)]
+    pub is_editable: bool,
+    #[serde(default)]
+    pub store_id: String,
+    #[serde(default)]
+    pub store_name: Option<String>,
+    #[serde(default)]
+    pub total_price: Option<f64>,
+    #[serde(default)]
+    pub items: Vec<OrderItem>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryTime {
+    #[serde(default)]
+    pub delivery_start: Option<String>,
+    #[serde(default)]
+    pub delivery_end: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderItem {
+    #[serde(default)]
+    pub ean: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub localized_name: LocalizedName,
+    #[serde(default)]
+    pub amount_info: AmountInfo,
+    #[serde(default = "default_true")]
+    pub allow_substitutes: bool,
+    #[serde(default)]
+    pub available: bool,
+    #[serde(default)]
+    pub visible_price: Option<f64>,
+    #[serde(default)]
+    pub visible_price_unit: Option<String>,
+    /// Only `store` is read from the full catalogue product nested here.
+    #[serde(default)]
+    pub raw_product: Option<OrderRawProduct>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct OrderRawProduct {
+    #[serde(default)]
+    pub store: Option<OrderProductStore>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderProductStore {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub is_local: bool,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderListView {
+    pub orders: Vec<OrderSummaryView>,
+    /// Pass as `offset` to get the next page. Absent when this page was not full, which
+    /// means there are no older orders.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderSummaryView {
+    /// Pass this as `order_id` to `get_order`.
+    pub order_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    /// Seen live: `ORDER_RECEIVED` on an undelivered order, `ORDER_DELIVERED` after.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Whether K-Ruoka reports the order as still editable.
+    pub is_editable: bool,
+    /// `homeDelivery` or `pickup`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_end: Option<String>,
+    /// The store the order was placed at. The cart tools are store-scoped, so this can
+    /// differ from the store items are being re-added to.
+    pub store_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_price: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderView {
+    #[serde(flatten)]
+    pub summary: OrderSummaryView,
+    pub items: Vec<OrderItemView>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderItemView {
+    /// Pass this as `ean` to `add_to_cart`.
+    pub ean: String,
+    pub name: String,
+    /// What was ordered. Pass both to `add_to_cart` as `quantity` and `unit` to order
+    /// the same again.
+    pub amount: f64,
+    pub unit: String,
+    pub allow_substitutes: bool,
+    /// As K-Ruoka reports it on the history entry. Not verified to mean available
+    /// today, so check with `search_products` if it matters.
+    pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price_unit: Option<String>,
+    /// Set only for a store-local product. Pass it as `local_store_id` to `add_to_cart`;
+    /// the frontend fills that field from the same `store.id` when `isLocal` is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_store_id: Option<String>,
+}
+
+impl From<&Order> for OrderSummaryView {
+    fn from(o: &Order) -> Self {
+        let delivery = o.delivery_time.as_ref();
+        Self {
+            order_id: o.order_id.clone(),
+            created_at: o.created_at.clone(),
+            status: o.order_status.clone(),
+            is_editable: o.is_editable,
+            delivery_method: o.delivery_method.clone(),
+            delivery_start: delivery.and_then(|d| d.delivery_start.clone()),
+            delivery_end: delivery.and_then(|d| d.delivery_end.clone()),
+            store_id: o.store_id.clone(),
+            store_name: o.store_name.clone(),
+            total_price: o.total_price,
+        }
+    }
+}
+
+impl From<Order> for OrderView {
+    fn from(o: Order) -> Self {
+        Self {
+            summary: (&o).into(),
+            items: o.items.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<OrderItem> for OrderItemView {
+    fn from(i: OrderItem) -> Self {
+        let local_store_id = i
+            .raw_product
+            .and_then(|p| p.store)
+            .filter(|s| s.is_local)
+            .and_then(|s| s.id);
+        let localized = i.localized_name.best();
+        Self {
+            ean: i.ean,
+            name: if localized.is_empty() {
+                i.name.unwrap_or_default()
+            } else {
+                localized
+            },
+            amount: i.amount_info.amount,
+            unit: i.amount_info.unit,
+            allow_substitutes: i.allow_substitutes,
+            available: i.available,
+            price: i.visible_price,
+            price_unit: i.visible_price_unit,
+            local_store_id,
         }
     }
 }

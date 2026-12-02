@@ -15,7 +15,7 @@
 //! placeholder, and it ignores `SET-ITEM-AMOUNT` for an item that is not present.
 //! A mock that behaved sensibly would let the guards against those pass vacuously.
 
-#![allow(dead_code)] // Each test binary uses a different subset of this.
+#![expect(dead_code, reason = "each test binary uses a different subset of this")]
 
 use std::sync::{Arc, Mutex};
 
@@ -42,6 +42,25 @@ pub const OFFER_COFFEE_B: &str = "6420101887647";
 /// that shape rather than pretend it never happens. Also the anonymous-session shape,
 /// measured against a fresh, never-logged-in profile: `200 {"offers": []}`.
 pub const NO_OFFERS_STORE: &str = "N000";
+
+/// Synthetic order ids. The newest is still undelivered, as the newest real one was
+/// when the endpoint was measured.
+pub const ORDER_NEW: &str = "A1B2C3D4";
+pub const ORDER_OLD: &str = "E5F6G7H8";
+/// The salad mix from the motivating request. A public product barcode.
+pub const SALAD: &str = "6410405055194";
+/// A store-local bakery product, which `add_to_cart` needs `local_store_id` for.
+pub const LOCAL_BREAD: &str = "2000123400001";
+/// Planted in every personal field the live history endpoint returns. None of them may
+/// ever reach a tool result.
+pub const PII_SENTINELS: [&str; 6] = [
+    "SENTINEL-FIRST",
+    "SENTINEL-EMAIL@example.com",
+    "SENTINEL-STREET 1",
+    "SENTINEL-PLUSSA",
+    "SENTINEL-INSTRUMENT",
+    "SENTINEL-DOORCODE",
+];
 
 /// One recorded request.
 #[derive(Debug, Clone)]
@@ -90,6 +109,7 @@ struct State {
     /// Event types to record, answer 200 to, and then ignore. K-Ruoka's signature
     /// move: success with nothing changed.
     deaf_to: Vec<&'static str>,
+    no_orders: bool,
 }
 
 #[derive(Clone, Default)]
@@ -135,6 +155,12 @@ impl MockApi {
         self
     }
 
+    /// An account that has never ordered online.
+    pub fn without_orders(self) -> Self {
+        self.state.lock().unwrap().no_orders = true;
+        self
+    }
+
     /// Seed an item, bypassing the API, so tests can start from a populated cart.
     pub fn with_item(self, ean: &str, amount: f64, unit: &str) -> Self {
         self.state.lock().unwrap().items.push((
@@ -162,7 +188,7 @@ impl MockApi {
     pub fn events(&self) -> Vec<String> {
         self.mutations()
             .iter()
-            .flat_map(|c| c.event_types())
+            .flat_map(Call::event_types)
             .collect()
     }
 
@@ -289,6 +315,124 @@ fn apply_events(state: &mut State, events: &Value) {
     }
 }
 
+fn mock_failure(kind: &str) -> ApiError {
+    match kind {
+        "auth" => ApiError::AuthExpired,
+        "cloudflare" => ApiError::Cloudflare {
+            detail: "API response, status 403, cf-mitigated: challenge".into(),
+        },
+        "invalid-store" => ApiError::Api {
+            status: 422,
+            message: r#"{"name":"InvalidStoreIdError","message":"Invalid store ID undefined"}"#
+                .into(),
+        },
+        other => ApiError::Api {
+            status: 500,
+            message: format!("mock failure: {other}"),
+        },
+    }
+}
+
+/// Read-only endpoints whose answer depends on nothing but the request.
+fn canned_response(path: &str, body: Option<&Value>) -> Option<Value> {
+    // Search: shaped like the live responses, including the awkward bits the view
+    // types have to cope with. Price lives under `mobilescan`, not at the top level,
+    // and the second hit deliberately has neither a price nor a brand -- a real
+    // search returns such rows, and a fake that always supplies them would let a
+    // panicking unwrap through.
+    if path.starts_with("/kr-api/v2/product-search/") {
+        return Some(json!({
+            "totalHits": 169,
+            "result": [
+                {"product": {
+                    "ean": BANANA,
+                    "isAvailable": true,
+                    "localizedName": {"finnish": "Pirkka banaani", "english": "Pirkka banana"},
+                    "brand": {"name": "Pirkka"},
+                    "mobilescan": {"pricing": {"normal": {
+                        "price": 0.3, "unit": "kpl", "isApproximate": true,
+                        "unitPrice": {"value": 1.69, "unit": "kg"},
+                    }}},
+                }},
+                {"product": {
+                    "ean": LOOSE_MINCE,
+                    "isAvailable": false,
+                    "localizedName": {"finnish": "Irtojauheliha"},
+                }},
+            ],
+        }));
+    }
+    if path == "/kr-api/stores/search" {
+        return Some(json!({
+            "totalHits": 2,
+            "results": [
+                {
+                    "id": STORE, "name": STORE_NAME, "location": "Helsinki",
+                    "chainName": "K-Citymarket", "isWebStore": true,
+                    "hasPickup": true, "hasHomeDelivery": true,
+                },
+                // A real store with no online cart, which the tool has to surface
+                // rather than hide: its id is valid but useless to the other tools.
+                {
+                    "id": "K815", "name": "K-Market Ruoholahti", "location": "Helsinki",
+                    "chainName": "K-Market", "isWebStore": false,
+                },
+            ],
+        }));
+    }
+
+    // Two offers, each exercising a case the first alone would not: multiple
+    // alternative products (only one of which is available), and a missing
+    // `normalPricing` alongside a bundle `unit` ("3 kpl", not a per-item one).
+    if path == "/kr-api/tos-offers" {
+        let store_id = body.and_then(|b| b["storeId"].as_str()).unwrap_or_default();
+        if store_id == NO_OFFERS_STORE {
+            return Some(json!({ "offers": [] }));
+        }
+        return Some(json!({
+            "offers": [
+                {
+                    "localizedTitle": {"finnish": "PIRKKA Kanan fileesuikaleet 400-450 g"},
+                    "normalPricing": {"price": 3.77},
+                    "pricing": {
+                        "price": 3.25, "discountPercentage": "-13 %",
+                        "unit": {"fi": "rs", "sv": "rs"},
+                    },
+                    "remainingQuantity": 2,
+                    "validUntil": "2026-08-09T20:59:59.999Z",
+                    "products": [
+                        {"product": {
+                            "ean": BANANA,
+                            "localizedName": {"finnish": "Pirkka banaani"},
+                            "isAvailable": true,
+                        }},
+                    ],
+                },
+                {
+                    "localizedTitle": {"finnish": "KULTA KATRIINA Jauhetut kahvit"},
+                    "pricing": {
+                        "price": 10.0, "discountPercentage": "-57-65 %",
+                        "unit": {"fi": "3 kpl", "sv": "3 st"},
+                    },
+                    "products": [
+                        {"product": {
+                            "ean": OFFER_COFFEE_A,
+                            "localizedName": {"finnish": "Kulta Katriina vaalea"},
+                            "isAvailable": true,
+                        }},
+                        {"product": {
+                            "ean": OFFER_COFFEE_B,
+                            "localizedName": {"finnish": "Kulta Katriina tumma"},
+                            "isAvailable": false,
+                        }},
+                    ],
+                },
+            ],
+        }));
+    }
+    None
+}
+
 #[async_trait::async_trait]
 impl KrApi for MockApi {
     async fn call(
@@ -316,118 +460,15 @@ impl KrApi for MockApi {
             }
         };
         if let Some(kind) = failure {
-            return Err(match kind {
-                "auth" => ApiError::AuthExpired,
-                "cloudflare" => ApiError::Cloudflare {
-                    detail: "API response, status 403, cf-mitigated: challenge".into(),
-                },
-                "invalid-store" => ApiError::Api {
-                    status: 422,
-                    message:
-                        r#"{"name":"InvalidStoreIdError","message":"Invalid store ID undefined"}"#
-                            .into(),
-                },
-                other => ApiError::Api {
-                    status: 500,
-                    message: format!("mock failure: {other}"),
-                },
-            });
+            return Err(mock_failure(kind));
         }
 
-        // Search: shaped like the live responses, including the awkward bits the view
-        // types have to cope with. Price lives under `mobilescan`, not at the top level,
-        // and the second hit deliberately has neither a price nor a brand -- a real
-        // search returns such rows, and a fake that always supplies them would let a
-        // panicking unwrap through.
-        if path.starts_with("/kr-api/v2/product-search/") {
-            return Ok(json!({
-                "totalHits": 169,
-                "result": [
-                    {"product": {
-                        "ean": BANANA,
-                        "isAvailable": true,
-                        "localizedName": {"finnish": "Pirkka banaani", "english": "Pirkka banana"},
-                        "brand": {"name": "Pirkka"},
-                        "mobilescan": {"pricing": {"normal": {
-                            "price": 0.3, "unit": "kpl", "isApproximate": true,
-                            "unitPrice": {"value": 1.69, "unit": "kg"},
-                        }}},
-                    }},
-                    {"product": {
-                        "ean": LOOSE_MINCE,
-                        "isAvailable": false,
-                        "localizedName": {"finnish": "Irtojauheliha"},
-                    }},
-                ],
-            }));
-        }
-        if path == "/kr-api/stores/search" {
-            return Ok(json!({
-                "totalHits": 2,
-                "results": [
-                    {
-                        "id": STORE, "name": STORE_NAME, "location": "Helsinki",
-                        "chainName": "K-Citymarket", "isWebStore": true,
-                        "hasPickup": true, "hasHomeDelivery": true,
-                    },
-                    // A real store with no online cart, which the tool has to surface
-                    // rather than hide: its id is valid but useless to the other tools.
-                    {
-                        "id": "K815", "name": "K-Market Ruoholahti", "location": "Helsinki",
-                        "chainName": "K-Market", "isWebStore": false,
-                    },
-                ],
-            }));
+        if let Some(response) = canned_response(path, body) {
+            return Ok(response);
         }
 
-        // Two offers, each exercising a case the first alone would not: multiple
-        // alternative products (only one of which is available), and a missing
-        // `normalPricing` alongside a bundle `unit` ("3 kpl", not a per-item one).
-        if path == "/kr-api/tos-offers" {
-            let store_id = body.and_then(|b| b["storeId"].as_str()).unwrap_or_default();
-            if store_id == NO_OFFERS_STORE {
-                return Ok(json!({ "offers": [] }));
-            }
-            return Ok(json!({
-                "offers": [
-                    {
-                        "localizedTitle": {"finnish": "PIRKKA Kanan fileesuikaleet 400-450 g"},
-                        "normalPricing": {"price": 3.77},
-                        "pricing": {
-                            "price": 3.25, "discountPercentage": "-13 %",
-                            "unit": {"fi": "rs", "sv": "rs"},
-                        },
-                        "remainingQuantity": 2,
-                        "validUntil": "2026-08-09T20:59:59.999Z",
-                        "products": [
-                            {"product": {
-                                "ean": BANANA,
-                                "localizedName": {"finnish": "Pirkka banaani"},
-                                "isAvailable": true,
-                            }},
-                        ],
-                    },
-                    {
-                        "localizedTitle": {"finnish": "KULTA KATRIINA Jauhetut kahvit"},
-                        "pricing": {
-                            "price": 10.0, "discountPercentage": "-57-65 %",
-                            "unit": {"fi": "3 kpl", "sv": "3 st"},
-                        },
-                        "products": [
-                            {"product": {
-                                "ean": OFFER_COFFEE_A,
-                                "localizedName": {"finnish": "Kulta Katriina vaalea"},
-                                "isAvailable": true,
-                            }},
-                            {"product": {
-                                "ean": OFFER_COFFEE_B,
-                                "localizedName": {"finnish": "Kulta Katriina tumma"},
-                                "isAvailable": false,
-                            }},
-                        ],
-                    },
-                ],
-            }));
+        if let Some(rest) = path.strip_prefix("/kr-api/v2/shoppinghistory") {
+            return shopping_history(rest, state.no_orders);
         }
 
         if path.starts_with("/kr-api/basket/by-id/")
@@ -594,7 +635,7 @@ pub enum Failure {
 impl Failure {
     pub fn text(&self) -> &str {
         match self {
-            Failure::Protocol(t) | Failure::ToolError(t) => t,
+            Self::Protocol(t) | Self::ToolError(t) => t,
         }
     }
 }
@@ -636,4 +677,107 @@ pub async fn call_tool(
     try_call_tool(client, name, args)
         .await
         .map_err(|f| f.text().to_string())
+}
+
+/// Each order carries the personal fields the live one does, filled with
+/// [`PII_SENTINELS`], so a test can prove none of them leak.
+fn order_json(id: &str, status: &str, editable: bool, with_items: bool) -> Value {
+    let mut order = json!({
+        "orderId": id,
+        "createdAt": "2026-11-20T08:13:46.862Z",
+        "updatedAt": "2026-11-20T08:13:46.862Z",
+        "cutOffTime": "2026-11-20T20:00:00+02:00",
+        "orderStatus": status,
+        "isEditable": editable,
+        "deliveryMethod": "homeDelivery",
+        "deliveryPrice": 7.9,
+        "deliveryTime": {
+            "allowAlcohol": true, "areaId": 1,
+            "deliveryStart": "2026-11-21T08:00:00+02:00",
+            "deliveryEnd": "2026-11-21T10:00:00+02:00",
+        },
+        "storeId": STORE,
+        "storeName": STORE_NAME,
+        "totalPrice": 42.5,
+        "lang": "fi",
+        "shoppingListName": "",
+        "ageVerificationRequired": false,
+        "messageToDelivery": PII_SENTINELS[5],
+        "paymentInfo": {
+            "marketPayInstrumentId": PII_SENTINELS[4],
+            "paymentMethod": "card",
+            "usePlussaraha": false,
+        },
+        "userInfo": {
+            "firstName": PII_SENTINELS[0], "lastName": PII_SENTINELS[0],
+            "email": PII_SENTINELS[1], "phoneNumber": PII_SENTINELS[0],
+            "streetAddress": PII_SENTINELS[2], "zipCode": "00100", "city": "Helsinki",
+            "plussaCard": PII_SENTINELS[3],
+        },
+    });
+    if with_items {
+        order["deliveryItemEan"] = json!("2000000000017");
+        order["deliveryReservationId"] = json!("res-1");
+        order["items"] = json!([
+            {
+                "ean": SALAD,
+                "name": "Pirkka Provence salaattisekoitus 150 g",
+                "localizedName": {"finnish": "Pirkka Provence salaattisekoitus 150 g"},
+                "amountInfo": {"amount": 2, "unit": "kpl"},
+                "allowSubstitutes": false,
+                "available": true, "isAvailable": true,
+                "isUtility": false, "nonExisting": false,
+                "visiblePrice": 1.99, "visiblePriceUnit": "kpl",
+                "rawProduct": {"ean": SALAD, "store": {"id": STORE, "isLocal": false}},
+            },
+            {
+                "ean": LOCAL_BREAD,
+                "name": "Leipomon ruisleipa",
+                "localizedName": {},
+                "amountInfo": {"amount": 1, "unit": "kpl"},
+                "allowSubstitutes": true,
+                "available": true, "isAvailable": true,
+                "visiblePrice": 3.49,
+                "rawProduct": {"ean": LOCAL_BREAD, "store": {"id": STORE, "isLocal": true}},
+            },
+        ]);
+    }
+    order
+}
+
+/// `rest` is what follows `/kr-api/v2/shoppinghistory` in the path.
+fn shopping_history(rest: &str, no_orders: bool) -> Result<Value, ApiError> {
+    let all = if no_orders {
+        vec![]
+    } else {
+        vec![
+            (ORDER_NEW, "ORDER_RECEIVED", true),
+            (ORDER_OLD, "ORDER_DELIVERED", false),
+        ]
+    };
+    if let Some(id) = rest.strip_prefix('/') {
+        return all
+            .iter()
+            .find(|(o, ..)| *o == id)
+            .map(|(o, status, editable)| order_json(o, status, *editable, true))
+            .ok_or(ApiError::Api {
+                status: 404,
+                message: "Not Found".into(),
+            });
+    }
+    let param = |name: &str| -> usize {
+        rest.trim_start_matches('?')
+            .split('&')
+            .find_map(|kv| kv.strip_prefix(&format!("{name}=")))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    };
+    let (offset, limit) = (param("offset"), param("limit"));
+    let data: Vec<Value> = all
+        .iter()
+        .skip(offset)
+        .take(if limit == 0 { 20 } else { limit })
+        .map(|(o, status, editable)| order_json(o, status, *editable, false))
+        .collect();
+    Ok(json!({ "offset": offset, "limit": limit, "data": data }))
 }

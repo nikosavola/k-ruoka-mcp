@@ -1,0 +1,2 @@
+# Proper names that doc_markdown would otherwise want in backticks. ".." keeps the defaults.
+doc-valid-idents = ["DevTools", "PyPI", ".."]

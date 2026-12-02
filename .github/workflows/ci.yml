@@ -61,7 +61,7 @@ jobs:
               fail_ci_if_error: false
 
           - name: Upload code coverage to GitHub
-            uses: actions/upload-code-coverage@1c15be36fc3733ba839b1dd643bd9556e4426dc1 # v1
+            uses: actions/upload-code-coverage@1c15be36fc3733ba839b1dd643bd9556e4426dc1 # v1.4.1
             with:
               file: coverage.xml
               language: Rust
@@ -132,18 +132,23 @@ jobs:
 
   sonarqube:
     name: SonarQube
+    # A fork PR gets no OIDC token, so the auth step could not run there.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # shallow clones reduce the relevancy of blame-based analysis
           persist-credentials: false
+      # Trades the job's OIDC token for a short-lived SonarQube token, exported as SONAR_TOKEN.
+      - uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2
       - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@7006c4492b2e0ee0f816d36501671557c97f5995 # v8.1.0
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         with:
           args: >
             -Dsonar.projectKey=nikosavola_k-ruoka-mcp

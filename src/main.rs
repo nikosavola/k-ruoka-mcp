@@ -33,16 +33,15 @@ enum Command {
     },
 }
 
-#[derive(Clone, Copy, Default, ValueEnum)]
+#[derive(Clone, Copy, ValueEnum)]
 enum Transport {
-    #[default]
     Stdio,
     StreamableHttp,
 }
 
 #[derive(Args)]
 struct ServeArgs {
-    #[arg(long, value_enum, default_value = "stdio")]
+    #[arg(long, value_enum, env = "K_RUOKA_TRANSPORT", default_value_t = Transport::Stdio)]
     transport: Transport,
     /// HTTP listen address. Use 0.0.0.0 inside a container behind an auth proxy.
     #[arg(long, env = "K_RUOKA_HTTP_HOST", default_value = "127.0.0.1")]

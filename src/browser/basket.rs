@@ -273,6 +273,10 @@ fn confirm_amount(after: &Basket, item_id: &str, wanted: f64) -> Result<(), ApiE
         )));
     }
     let got = item.amount_info.amount;
+    #[expect(
+        clippy::float_cmp,
+        reason = "K-Ruoka echoes the amount it stored, so any drift is a real mismatch"
+    )]
     if got != wanted && !(wanted > MAX_AMOUNT && got == MAX_AMOUNT) {
         return Err(ApiError::Other(anyhow::anyhow!(
             "asked K-Ruoka to set item {item_id} to {wanted} but the cart it returned \
@@ -328,7 +332,7 @@ mod tests {
     fn empty_cart_says_so() {
         match find_item(&basket_with(&[]), "xyz") {
             Err(ApiError::InvalidRequest(message)) => {
-                assert!(message.contains("empty"), "{message}")
+                assert!(message.contains("empty"), "{message}");
             }
             other => panic!("expected InvalidRequest, got {:?}", other.map(|i| &i.id)),
         }
@@ -446,7 +450,21 @@ mod tests {
         }
     }
 
-    /// Other errors must pass through untouched -- notably AuthExpired, which the
+    /// The rewrite blames the store id, so only K-Ruoka's own store error may get it.
+    /// Another 422 keeps its message.
+    #[test]
+    fn a_422_about_something_else_keeps_its_message() {
+        let raw = ApiError::Api {
+            status: 422,
+            message: r#"{"name":"InvalidAmountError","message":"Invalid amount"}"#.into(),
+        };
+        match clarify_store_error(raw, "N137") {
+            ApiError::Api { message, .. } => assert!(message.contains("InvalidAmountError")),
+            other => panic!("expected an Api error, got {other:?}"),
+        }
+    }
+
+    /// Other errors must pass through untouched -- notably `AuthExpired`, which the
     /// caller needs to see as itself.
     #[test]
     fn clarify_store_error_leaves_other_errors_alone() {

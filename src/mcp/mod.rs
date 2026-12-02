@@ -142,10 +142,10 @@ async fn serve_transport(http: Option<(SocketAddr, http::HttpConfig)>) -> Result
         }
         signal = terminate.recv() => {
             eprintln!("k-ruoka-mcp: {signal}, shutting the browser down cleanly");
-            session.signal_shutdown();
-            cancellation.cancel();
             if is_http {
-                // Stop accepting connections and bound draining before flushing the profile.
+                // Fail in-flight tool calls before draining HTTP connections.
+                session.signal_shutdown();
+                cancellation.cancel();
                 tokio::time::timeout(Duration::from_secs(10), &mut serving)
                     .await
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("HTTP shutdown timed out")))

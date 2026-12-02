@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.9"
+# dependencies = []
+# ///
 """Live end-to-end test of the MCP tool surface, over real stdio JSON-RPC.
 
 Every empirical claim about cart behaviour is checked here, so it can be re-run when
@@ -132,6 +136,8 @@ expected = sorted([
     "search_products",
     "search_stores",
     "get_personal_offers",
+    "get_order",
+    "list_orders",
     "set_default_store",
     "start_login",
     "login_status",

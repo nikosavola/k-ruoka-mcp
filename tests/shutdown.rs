@@ -59,15 +59,8 @@ fn http_without_stdin_serves_health_and_handles_sigterm() {
     let profile = scratch_profile(&format!("http-{}", std::process::id()));
     let mut child = ChildGuard(
         Command::new(env!("CARGO_BIN_EXE_k-ruoka-mcp"))
-            .args([
-                "serve",
-                "--transport",
-                "streamable-http",
-                "--http-host",
-                "127.0.0.1",
-                "--http-port",
-                "0",
-            ])
+            .args(["serve", "--http-host", "127.0.0.1", "--http-port", "0"])
+            .env("K_RUOKA_TRANSPORT", "streamable-http")
             .env("K_RUOKA_PROFILE", &profile)
             .env("K_RUOKA_CHROME", "/no-such-k-ruoka-test-browser")
             .stdin(Stdio::null())
@@ -232,6 +225,10 @@ fn caught_signal_mask(pid: u32) -> Option<u64> {
 /// run as the authority for this file: only there does the test measure the precondition
 /// rather than assume it.
 #[cfg(all(unix, not(target_os = "linux")))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signature as the Linux version"
+)]
 fn caught_signal_mask(_pid: u32) -> Option<u64> {
     std::thread::sleep(Duration::from_millis(750));
     // Every bit set: "assume installed" once the wait is over.

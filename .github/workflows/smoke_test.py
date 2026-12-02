@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.9"
+# dependencies = []
+# ///
 """Install the built wheel with uvx and hold an MCP handshake with it.
 
 The point is the *bare* invocation. What users put in their client config is
@@ -32,7 +36,9 @@ EXPECTED_TOOLS = sorted([
     "cancel_login",
     "clear_cart",
     "get_cart",
+    "get_order",
     "get_personal_offers",
+    "list_orders",
     "login_status",
     "remove_from_cart",
     "search_products",
