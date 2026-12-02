@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.9"
+# dependencies = []
+# ///
 """Live end-to-end test of the MCP tool surface, over real stdio JSON-RPC.
 
 Every empirical claim about cart behaviour is checked here, so it can be re-run when

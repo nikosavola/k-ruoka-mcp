@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = []
+# ///
 """Repackage a wheel's binary as a standalone archive for `cargo binstall`.
 
 The wheel built alongside this already holds a release binary for the platform, so the

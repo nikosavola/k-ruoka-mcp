@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.9"
+# dependencies = []
+# ///
 """Install the built wheel with uvx and hold an MCP handshake with it.
 
 The point is the *bare* invocation. What users put in their client config is
