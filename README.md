@@ -36,17 +36,10 @@ page. The browser adds the cookies itself.
 The site is behind Cloudflare. To get through, the User-Agent only has to leave out the
 word `HeadlessChrome`.
 
-```mermaid
-flowchart LR
-    A[AI Assistant<br>MCP Client] <-->|JSON-RPC| B(k-ruoka-mcp)
-
-    subgraph Browser Context
-        B <-->|CDP WebSocket| C[Google Chrome]
-        D[(Profile & Cookies)] -.->|Auth| C
-    end
-
-    C <-->|"same-origin fetch()"| E[K-Ruoka API<br>Cloudflare]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nikosavola/k-ruoka-mcp/main/.github/diagrams/architecture-dark.svg">
+  <img src="https://raw.githubusercontent.com/nikosavola/k-ruoka-mcp/main/.github/diagrams/architecture-light.svg" alt="The MCP client talks JSON-RPC to k-ruoka-mcp, which drives Chrome over CDP. Chrome uses the saved profile and calls the K-Ruoka API with same-origin fetch().">
+</picture>
 
 ## Install
 
