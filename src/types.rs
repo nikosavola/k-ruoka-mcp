@@ -648,6 +648,128 @@ impl From<PersonalOfferProduct> for PersonalOfferProductView {
     }
 }
 
+// --- Shopping lists -------------------------------------------------------------------
+
+/// `GET /kr-api/shopping-lists` returns items inline. Omit share keys and permissions.
+#[derive(Debug, Deserialize)]
+pub struct ShoppingList {
+    pub id: String,
+    pub name: String,
+    // An unfamiliar item on one list must not prevent reading another list.
+    pub items: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ShoppingListItemName {
+    Localized(LocalizedName),
+    Plain(String),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShoppingListItem {
+    name: Option<ShoppingListItemName>,
+    // Only localised product names were seen live. Accept plain text defensively.
+    text: Option<String>,
+    ean: Option<String>,
+    amount_info: Option<AmountInfo>,
+    is_collected: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ShoppingListsView {
+    pub lists: Vec<ShoppingListSummaryView>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ShoppingListSummaryView {
+    /// Pass as `list_id` to `get_shopping_list`.
+    pub list_id: String,
+    pub name: String,
+    pub item_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ShoppingListView {
+    pub list_id: String,
+    pub name: String,
+    pub items: Vec<ShoppingListItemView>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ShoppingListItemView {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ean: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_collected: Option<bool>,
+}
+
+impl From<&ShoppingList> for ShoppingListSummaryView {
+    fn from(list: &ShoppingList) -> Self {
+        Self {
+            list_id: list.id.clone(),
+            name: list.name.clone(),
+            item_count: list.items.len(),
+        }
+    }
+}
+
+impl TryFrom<ShoppingList> for ShoppingListView {
+    type Error = &'static str;
+
+    fn try_from(list: ShoppingList) -> Result<Self, Self::Error> {
+        Ok(Self {
+            list_id: list.id,
+            name: list.name,
+            items: list
+                .items
+                .into_iter()
+                .map(ShoppingListItemView::try_from)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+impl TryFrom<serde_json::Value> for ShoppingListItemView {
+    type Error = &'static str;
+
+    fn try_from(value: serde_json::Value) -> Result<Self, Self::Error> {
+        // A serde error can contain private values from the list.
+        let item: ShoppingListItem =
+            serde_json::from_value(value).map_err(|_| "Unexpected shopping list item.")?;
+        let name = match item.name {
+            Some(ShoppingListItemName::Localized(n)) => n.best(),
+            Some(ShoppingListItemName::Plain(s)) => s,
+            None => String::new(),
+        };
+        let name = if name.trim().is_empty() {
+            item.text.unwrap_or_default()
+        } else {
+            name
+        };
+        let ean = item.ean.filter(|s| !s.trim().is_empty());
+        if name.trim().is_empty() && ean.is_none() {
+            return Err("Unrecognized shopping list item.");
+        }
+        Ok(Self {
+            name,
+            ean,
+            amount: item.amount_info.as_ref().map(|a| a.amount),
+            unit: item.amount_info.map(|a| a.unit),
+            is_collected: item.is_collected,
+        })
+    }
+}
+
 // --- Order history --------------------------------------------------------------------
 
 /// `GET /kr-api/v2/shoppinghistory`, one page of the account's web orders, newest first.
@@ -889,6 +1011,37 @@ mod tests {
                        "plussaSavings": {"total": 0, "type": "POTENTIAL"}},
       "store": {"id": "N137", "name": "K-Citymarket Helsinki Ruoholahti"}
     }"#;
+
+    #[test]
+    fn plain_text_list_items_do_not_invent_a_quantity_or_barcode() {
+        for value in [
+            serde_json::json!({"name": "Bread"}),
+            serde_json::json!({"text": "Bread"}),
+            serde_json::json!({"name": {}, "text": "Bread", "ean": ""}),
+        ] {
+            let item = ShoppingListItemView::try_from(value).unwrap();
+            assert_eq!(
+                serde_json::to_value(item).unwrap(),
+                serde_json::json!({"name": "Bread"})
+            );
+        }
+    }
+
+    #[test]
+    fn unreadable_items_fail_instead_of_silently_shortening_the_list() {
+        for item in [
+            serde_json::json!({"unrecognised": "SENTINEL-ITEM"}),
+            serde_json::json!({"name": "Bread", "amountInfo": "SENTINEL-ITEM"}),
+        ] {
+            let list = ShoppingList {
+                id: "a".into(),
+                name: "Weekly".into(),
+                items: vec![serde_json::json!({"name": "Milk"}), item],
+            };
+            let err = ShoppingListView::try_from(list).unwrap_err();
+            assert!(!err.contains("SENTINEL-ITEM"));
+        }
+    }
 
     #[test]
     fn parses_a_live_basket_into_a_view() {

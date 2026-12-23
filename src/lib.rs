@@ -48,6 +48,7 @@
 //!   the cart itself. `add_to_cart` takes an EAN and *sets* the quantity, it does not
 //!   add to it.
 //! - `get_personal_offers` -- the account's OmaPlussa-edut offers, read-only.
+//! - `list_shopping_lists`, `get_shopping_list` -- saved lists and their items, read-only.
 //! - `list_orders`, `get_order` -- past web orders and their items, read-only. An
 //!   item's EAN, amount and unit go straight to `add_to_cart` to order it again.
 //! - `auth_status`, `start_login`, `login_status`, `cancel_login` -- signing in through

@@ -110,6 +110,7 @@ struct State {
     /// move: success with nothing changed.
     deaf_to: Vec<&'static str>,
     no_orders: bool,
+    shopping_lists: Vec<Value>,
 }
 
 #[derive(Clone, Default)]
@@ -152,6 +153,11 @@ impl MockApi {
     /// the *result* is indistinguishable from one that checks the status.
     pub fn deaf_to(self, event_type: &'static str) -> Self {
         self.state.lock().unwrap().deaf_to.push(event_type);
+        self
+    }
+
+    pub fn with_shopping_lists(self, lists: Vec<Value>) -> Self {
+        self.state.lock().unwrap().shopping_lists = lists;
         self
     }
 
@@ -465,6 +471,19 @@ impl KrApi for MockApi {
 
         if let Some(response) = canned_response(path, body) {
             return Ok(response);
+        }
+
+        if let Some(query) = path.strip_prefix("/kr-api/shopping-lists?storeId=") {
+            // Small synthetic pages exercise both a full page and a short final one.
+            let (_, offset) = query.split_once("&offset=").expect("missing offset");
+            let offset = offset.parse::<usize>().expect("numeric offset");
+            let page = state
+                .shopping_lists
+                .iter()
+                .skip(offset)
+                .take(2)
+                .collect::<Vec<_>>();
+            return Ok(json!(page));
         }
 
         if let Some(rest) = path.strip_prefix("/kr-api/v2/shoppinghistory") {
