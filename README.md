@@ -16,7 +16,7 @@
 
 An MCP server that lets an AI assistant manage the shopping cart of your own
 [K-Ruoka](https://www.k-ruoka.fi) account. It can search products, read the cart, add and
-remove items, change quantities and look up past orders.
+remove items, change quantities, read saved shopping lists and look up past orders.
 
 It has no checkout. Nothing here can place an order or spend money.
 
@@ -150,6 +150,8 @@ Chrome starts only on the first tool call, so the server costs nothing until you
 | `remove_from_cart(store_id?, item_id)` | Removes an item. |
 | `clear_cart(store_id?)` | Empties the cart. You can't undo this. |
 | `get_personal_offers(store_id?)` | Lists your OmaPlussa offers. |
+| `list_shopping_lists(store_id?)` | Lists saved shopping lists (ostoslistat) with each `listId` and item count. |
+| `get_shopping_list(list_id, store_id?)` | Reads a saved list without changing it or your cart. |
 | `list_orders(offset?, limit?)` | Lists your past web orders, newest first. |
 | `get_order(order_id?)` | Shows one past order with its items, or the newest one. |
 | `auth_status(store_id?)` | Tells whether the saved session is still signed in. |

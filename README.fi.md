@@ -16,7 +16,8 @@
 
 MCP-palvelin, jonka avulla tekoälyavustaja hoitaa oman
 [K-Ruoka](https://www.k-ruoka.fi)-tilisi ostoskoria. Se voi hakea tuotteita, lukea korin,
-lisätä ja poistaa tuotteita, muuttaa määriä ja katsoa aiempia tilauksia.
+lisätä ja poistaa tuotteita, muuttaa määriä ja näyttää tallennetut ostoslistat sekä
+aiemmat tilaukset.
 
 Kassatoimintoa ei ole. Palvelin ei voi tehdä tilausta eikä käyttää rahaa.
 
@@ -161,6 +162,8 @@ ennen kuin käytät sitä.
 | `remove_from_cart(store_id?, item_id)` | Poistaa tuotteen. |
 | `clear_cart(store_id?)` | Tyhjentää korin. Tätä ei voi perua. |
 | `get_personal_offers(store_id?)` | Listaa OmaPlussa-etusi. |
+| `list_shopping_lists(store_id?)` | Näyttää tallennettujen ostoslistojen nimet, tunnisteet (`listId`) ja tuoterivien määrät. |
+| `get_shopping_list(list_id, store_id?)` | Näyttää ostoslistan sisällön muuttamatta listaa tai ostoskoria. |
 | `list_orders(offset?, limit?)` | Listaa aiemmat verkkotilauksesi uusimmasta alkaen. |
 | `get_order(order_id?)` | Näyttää yhden aiemman tilauksen tuotteineen tai uusimman tilauksen. |
 | `auth_status(store_id?)` | Kertoo, onko tallennettu istunto yhä kirjautunut. |

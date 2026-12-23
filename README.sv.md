@@ -17,7 +17,7 @@
 
 En MCP-server som låter en AI-assistent sköta varukorgen på ditt eget
 [K-Ruoka](https://www.k-ruoka.fi)-konto. Den kan söka varor, läsa korgen, lägga till och
-ta bort varor, ändra antal och visa tidigare beställningar.
+ta bort varor, ändra antal och visa sparade inköpslistor och tidigare beställningar.
 
 Den har ingen kassa. Ingenting här kan lägga en beställning eller spendera pengar.
 
@@ -161,6 +161,8 @@ använder den.
 | `remove_from_cart(store_id?, item_id)` | Tar bort en vara. |
 | `clear_cart(store_id?)` | Tömmer korgen. Det går inte att ångra. |
 | `get_personal_offers(store_id?)` | Visar dina OmaPlussa-förmåner. |
+| `list_shopping_lists(store_id?)` | Visar sparade inköpslistor med `listId` och antal rader. |
+| `get_shopping_list(list_id, store_id?)` | Visar en inköpslista utan att ändra listan eller varukorgen. |
 | `list_orders(offset?, limit?)` | Visar dina tidigare webbeställningar, nyaste först. |
 | `get_order(order_id?)` | Visar en tidigare beställning med varor, eller den senaste. |
 | `auth_status(store_id?)` | Visar om den sparade sessionen fortfarande är inloggad. |
