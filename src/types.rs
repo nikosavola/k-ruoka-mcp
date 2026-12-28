@@ -299,6 +299,7 @@ pub struct ProductHit {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchProduct {
+    pub store: Option<SearchStore>,
     #[serde(default)]
     pub ean: String,
     #[serde(default)]
@@ -314,6 +315,38 @@ pub struct SearchProduct {
     /// that it has to be optional.
     #[serde(default)]
     pub mobilescan: Option<MobileScan>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchStore {
+    pub id: Option<String>,
+    pub is_local: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SoldBy {
+    pub kind: Option<String>,
+}
+
+impl SearchProduct {
+    pub(crate) fn is_packaged_at(&self, store: &str) -> bool {
+        self.is_available
+            && self
+                .store
+                .as_ref()
+                .is_some_and(|s| s.id.as_deref() == Some(store) && s.is_local == Some(false))
+            && self
+                .mobilescan
+                .as_ref()
+                .and_then(|scan| scan.pricing.as_ref())
+                .and_then(|pricing| pricing.normal.as_ref())
+                .is_some_and(|price| {
+                    price.unit.as_deref() == Some(DEFAULT_UNIT)
+                        && !price.is_approximate
+                        && price.sold_by.as_ref().and_then(|by| by.kind.as_deref()) == Some("piece")
+                })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -337,6 +370,7 @@ pub struct MobileScanPricing {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NormalPrice {
+    pub sold_by: Option<SoldBy>,
     #[serde(default)]
     pub price: Option<f64>,
     #[serde(default)]

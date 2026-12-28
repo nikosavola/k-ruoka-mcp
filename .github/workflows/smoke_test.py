@@ -32,6 +32,7 @@ from pathlib import Path
 # is how this went stale, blocking a release over a wheel that was fine.
 EXPECTED_TOOLS = sorted([
     "add_to_cart",
+    "add_to_cart_batch",
     "auth_status",
     "cancel_login",
     "clear_cart",
@@ -42,6 +43,7 @@ EXPECTED_TOOLS = sorted([
     "login_status",
     "remove_from_cart",
     "search_products",
+    "search_products_batch",
     "search_stores",
     "set_default_store",
     "start_login",

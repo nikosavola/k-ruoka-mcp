@@ -71,6 +71,7 @@ thiserror = "2.0.19"
 tokio = { version = "1.54", features = ["full"] }
 
 [dev-dependencies]
+tokio = { version = "1.54", features = ["test-util"] }
 rmcp = { version = "3.12", features = ["client"] }
 
 # Only for signalling a login child's whole process group: Chrome is a grandchild, so

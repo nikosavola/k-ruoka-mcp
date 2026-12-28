@@ -129,11 +129,13 @@ names = sorted(t["name"] for t in s.call("tools/list", {})["result"]["tools"])
 expected = sorted([
     "get_cart",
     "add_to_cart",
+    "add_to_cart_batch",
     "update_cart_item",
     "remove_from_cart",
     "clear_cart",
     "auth_status",
     "search_products",
+    "search_products_batch",
     "search_stores",
     "get_personal_offers",
     "get_order",
