@@ -1523,6 +1523,23 @@ async fn batch_search_counts_only_matching_delivered_orders() -> anyhow::Result<
 }
 
 #[tokio::test]
+async fn unavailable_candidates_skip_order_history() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let result = call_tool(
+        &client,
+        "search_products_batch",
+        json!({"store_id": STORE, "queries": [OFFER_COFFEE_A], "use_history": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(api.calls().len(), 1);
+    assert_eq!(result["delivered_orders_checked"], 0);
+    assert_eq!(result["purchases_by_ean"], json!({}));
+    assert_eq!(result["history_unavailable"], false);
+    Ok(())
+}
+
+#[tokio::test]
 async fn batch_preserves_larger_amounts_and_replays_without_writes() -> anyhow::Result<()> {
     let (client, api) = connect(
         MockApi::new()
@@ -1531,10 +1548,16 @@ async fn batch_preserves_larger_amounts_and_replays_without_writes() -> anyhow::
     )
     .await?;
     let args = batch_args(&[(BANANA, 2), (SALAD, 1)]);
-    for _ in 0..2 {
+    for expected_reads in [2, 1] {
+        let start = api.calls().len();
         let result = call_tool(&client, "add_to_cart_batch", args.clone())
             .await
             .unwrap();
+        let reads = api.calls()[start..]
+            .iter()
+            .filter(|call| call.path.starts_with("/kr-api/basket/active"))
+            .count();
+        assert_eq!(reads, expected_reads);
         assert_eq!(result["verified_eans"], json!([BANANA, SALAD]));
         assert_eq!(result["unverified_eans"], json!([]));
     }
