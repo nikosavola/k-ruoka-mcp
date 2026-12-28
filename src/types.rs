@@ -89,10 +89,11 @@ pub struct LocalizedName {
 impl LocalizedName {
     #[must_use]
     pub fn best(&self) -> String {
-        self.finnish
-            .clone()
-            .or_else(|| self.english.clone())
-            .or_else(|| self.swedish.clone())
+        [&self.finnish, &self.english, &self.swedish]
+            .into_iter()
+            .flatten()
+            .find(|name| !name.trim().is_empty())
+            .cloned()
             .unwrap_or_default()
     }
 }
