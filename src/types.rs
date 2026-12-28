@@ -1079,6 +1079,74 @@ mod tests {
     }
 
     #[test]
+    fn best_skips_blank_translations_in_language_order() {
+        for (finnish, english, swedish, expected) in [
+            (" Kahvi ", "Coffee", "Kaffe", " Kahvi "),
+            (" \t", "Coffee", "Kaffe", "Coffee"),
+            ("", " \n", "Kaffe", "Kaffe"),
+            ("", "\t", " ", ""),
+        ] {
+            let name = LocalizedName {
+                finnish: Some(finnish.into()),
+                english: Some(english.into()),
+                swedish: Some(swedish.into()),
+            };
+            assert_eq!(name.best(), expected);
+        }
+        assert_eq!(LocalizedName::default().best(), "");
+    }
+
+    #[test]
+    fn blank_translations_fall_through_in_existing_views() {
+        let name = serde_json::json!({"finnish": " ", "english": "Coffee", "swedish": "Kaffe"});
+        let mut basket: Basket = serde_json::from_str(LIVE).unwrap();
+        basket.items[0].name = serde_json::from_value(name.clone()).unwrap();
+        assert_eq!(CartView::from(basket).items[0].name, "Coffee");
+
+        let product: SearchProduct = serde_json::from_value(serde_json::json!({
+            "localizedName": name
+        }))
+        .unwrap();
+        assert_eq!(ProductView::from(product).name, "Coffee");
+
+        let offer: PersonalOffer = serde_json::from_value(serde_json::json!({
+            "localizedTitle": {"finnish": "", "swedish": "Erbjudande"},
+            "products": [{"product": {"localizedName": name}}]
+        }))
+        .unwrap();
+        let view = PersonalOfferView::from(offer);
+        assert_eq!(view.title, "Erbjudande");
+        assert_eq!(view.products[0].name, "Coffee");
+
+        for (localized, expected) in [
+            (name, "Coffee"),
+            (serde_json::json!({"finnish": " ", "english": ""}), "Plain"),
+        ] {
+            let item: OrderItem = serde_json::from_value(serde_json::json!({
+                "localizedName": localized, "name": "Plain"
+            }))
+            .unwrap();
+            assert_eq!(OrderItemView::from(item).name, expected);
+        }
+    }
+
+    #[test]
+    fn blank_finnish_name_does_not_break_the_list() {
+        let list = ShoppingList {
+            id: "a".into(),
+            name: "Weekly".into(),
+            items: vec![
+                serde_json::json!({"name": "Milk"}),
+                serde_json::json!({"name": {"finnish": "", "swedish": "Kaffe"}}),
+            ],
+        };
+        let view = ShoppingListView::try_from(list).unwrap();
+        assert_eq!(view.items.len(), 2);
+        assert_eq!(view.items[0].name, "Milk");
+        assert_eq!(view.items[1].name, "Kaffe");
+    }
+
+    #[test]
     fn parses_a_live_basket_into_a_view() {
         let view: CartView = serde_json::from_str::<Basket>(LIVE).unwrap().into();
         assert_eq!(view.store.id, "N137");
