@@ -144,8 +144,10 @@ Chrome starts only on the first tool call, so the server costs nothing until you
 | `search_stores(query, limit?)` | Finds a store and its `store_id`. |
 | `set_default_store(store_id)` | Saves the store to use when a call leaves out `store_id`. It is kept across restarts. |
 | `search_products(store_id?, query, limit?)` | Finds products and their EANs. Search in Finnish. |
+| `search_products_batch(queries, store_id?, use_history?)` | Search up to eight Finnish queries. With `use_history=true`, count matching available EANs in up to five delivered orders for the store among the latest twelve orders. Retry only the queries listed in `unfinished_queries`. |
 | `get_cart(store_id?)` | Reads the cart, with each item's `itemId`. |
 | `add_to_cart(store_id?, ean, quantity?, unit?, local_store_id?, allow_substitutes?)` | Sets the quantity of a product by EAN. The default is 1 `kpl`. |
+| `add_to_cart_batch(items, store_id?)` | Ensure minimum totals for up to six distinct EANs in the signed-in cart. Each item takes `ean` and an integer `quantity` in pieces. The server checks availability and rejects store-local and weight-priced products before writing. New items have substitutions disabled. Check `unverified_eans` and `stopped_reason` for partial changes. |
 | `update_cart_item(store_id?, item_id, quantity, unit?)` | Sets the quantity of an item already in the cart. 0 removes it. |
 | `remove_from_cart(store_id?, item_id)` | Removes an item. |
 | `clear_cart(store_id?)` | Empties the cart. You can't undo this. |

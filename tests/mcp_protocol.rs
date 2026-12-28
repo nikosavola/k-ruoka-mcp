@@ -57,6 +57,7 @@ async fn advertises_itself_and_its_tools() -> anyhow::Result<()> {
         names,
         [
             "add_to_cart",
+            "add_to_cart_batch",
             "auth_status",
             "cancel_login",
             "clear_cart",
@@ -67,6 +68,7 @@ async fn advertises_itself_and_its_tools() -> anyhow::Result<()> {
             "login_status",
             "remove_from_cart",
             "search_products",
+            "search_products_batch",
             "search_stores",
             "set_default_store",
             "start_login",
@@ -1489,5 +1491,226 @@ async fn missing_file_does_not_hide_the_no_default_error() -> anyhow::Result<()>
     assert!(api.calls().is_empty());
 
     std::fs::remove_dir_all(&dir).ok();
+    Ok(())
+}
+
+fn batch_args(lines: &[(&str, u16)]) -> serde_json::Value {
+    let items: Vec<_> = lines
+        .iter()
+        .map(|(ean, n)| json!({"ean": ean, "quantity": n}))
+        .collect();
+    json!({"store_id": STORE, "items": items})
+}
+
+#[tokio::test]
+async fn batch_search_counts_only_matching_delivered_orders() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let result = call_tool(
+        &client,
+        "search_products_batch",
+        json!({"store_id":STORE,"queries":["salaatti","banaani"," banaani "],"use_history":true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["results"].as_object().unwrap().len(), 2);
+    assert_eq!(result["delivered_orders_checked"], 1);
+    assert_eq!(result["purchases_by_ean"], json!({(SALAD):1}));
+    for secret in PII_SENTINELS {
+        assert!(!result.to_string().contains(secret));
+    }
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_preserves_larger_amounts_and_replays_without_writes() -> anyhow::Result<()> {
+    let (client, api) = connect(
+        MockApi::new()
+            .signed_in_as("Test", "User", "test@example.org")
+            .with_item(BANANA, 4.0, "kpl"),
+    )
+    .await?;
+    let args = batch_args(&[(BANANA, 2), (SALAD, 1)]);
+    for _ in 0..2 {
+        let result = call_tool(&client, "add_to_cart_batch", args.clone())
+            .await
+            .unwrap();
+        assert_eq!(result["verified_eans"], json!([BANANA, SALAD]));
+        assert_eq!(result["unverified_eans"], json!([]));
+    }
+    assert_eq!(api.mutations().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_batch_cannot_make_partial_changes() -> anyhow::Result<()> {
+    let (client, api) =
+        connect(MockApi::new().signed_in_as("Test", "User", "test@example.org")).await?;
+    for (ean, n) in [(BANANA, 2), (SALAD, 0), ("bad", 1)] {
+        assert!(
+            call_tool(
+                &client,
+                "add_to_cart_batch",
+                batch_args(&[(BANANA, 1), (ean, n)])
+            )
+            .await
+            .is_err()
+        );
+    }
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_reports_silent_failures() -> anyhow::Result<()> {
+    let (client, api) = connect(
+        MockApi::new()
+            .signed_in_as("Test", "User", "test@example.org")
+            .deaf_to("ADD-ITEM"),
+    )
+    .await?;
+    let result = call_tool(
+        &client,
+        "add_to_cart_batch",
+        batch_args(&[(BANANA, 1), (SALAD, 1)]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["unverified_eans"], json!([BANANA, SALAD]));
+    assert!(result["stopped_reason"].is_string());
+    assert_eq!(api.mutations().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_uses_one_patch_and_removes_only_new_unknown_products() -> anyhow::Result<()> {
+    let (client, api) = connect(
+        MockApi::new()
+            .signed_in_as("Test", "User", "test@example.org")
+            .with_item(BANANA, 1.0, "kpl"),
+    )
+    .await?;
+    let result = call_tool(
+        &client,
+        "add_to_cart_batch",
+        batch_args(&[(BANANA, 3), (SALAD, 1), (PHANTOM, 1)]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["verified_eans"], json!([BANANA, SALAD]));
+    assert_eq!(result["unverified_eans"], json!([PHANTOM]));
+    let writes = api.mutations();
+    assert_eq!(writes.len(), 2);
+    let events = writes[0].body.as_ref().unwrap();
+    assert_eq!(events.as_array().unwrap().len(), 3);
+    assert_eq!(events[0]["type"], "SET-ITEM-AMOUNT");
+    assert_eq!(
+        writes[1].body.as_ref().unwrap(),
+        &json!([{"type":"REMOVE-ITEM","itemId":PHANTOM}])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_rejects_anonymous_and_incompatible_carts_before_writing() -> anyhow::Result<()> {
+    for mock in [
+        MockApi::new(),
+        MockApi::new()
+            .signed_in_as("Test", "User", "test@example.org")
+            .with_item(BANANA, 1.0, "kg"),
+    ] {
+        let (client, api) = connect(mock).await?;
+        assert!(
+            call_tool(
+                &client,
+                "add_to_cart_batch",
+                batch_args(&[(SALAD, 1), (BANANA, 2)])
+            )
+            .await
+            .is_err()
+        );
+        assert!(api.mutations().is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_preflights_every_new_product_before_writing() -> anyhow::Result<()> {
+    let (client, api) =
+        connect(MockApi::new().signed_in_as("Test", "User", "test@example.org")).await?;
+    for ean in [
+        LOOSE_MINCE,
+        LOCAL_BREAD,
+        OFFER_COFFEE_A,
+        OFFER_COFFEE_B,
+        "9999999999999",
+    ] {
+        let args = batch_args(&[(SALAD, 1), (ean, 1)]);
+        let err = call_tool(&client, "add_to_cart_batch", args)
+            .await
+            .unwrap_err();
+        assert!(err.contains(ean), "{err}");
+    }
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_batch_preserves_searches_before_assist_cancels() -> anyhow::Result<()> {
+    use std::time::Duration;
+    for (millis, completed) in [(2700, 8), (4500, 5)] {
+        let mut mock = MockApi::new();
+        mock.delay = Duration::from_millis(millis);
+        let (client, _) = connect(mock).await?;
+        let args = json!({
+            "store_id": STORE,
+            "queries": ["a", "b", "c", "d", "e", "f", "g", "h"],
+            "use_history": true
+        });
+        let result = tokio::time::timeout(
+            Duration::from_secs(30),
+            call_tool(&client, "search_products_batch", args),
+        )
+        .await?
+        .unwrap();
+        assert_eq!(result["results"].as_object().unwrap().len(), completed);
+        assert_eq!(
+            result["unfinished_queries"].as_array().unwrap().len(),
+            8 - completed
+        );
+        assert_eq!(result["history_unavailable"], true);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn lost_patch_response_still_reports_verified_lines() -> anyhow::Result<()> {
+    let mut mock = MockApi::new()
+        .signed_in_as("Test", "User", "test@example.org")
+        .with_item(BANANA, 1.0, "kpl")
+        .deaf_to("ADD-ITEM");
+    mock.lose_patch_response = true;
+    let (client, api) = connect(mock).await?;
+    let args = json!({"store_id": STORE, "items": [
+        {"ean": BANANA, "quantity": 2},
+        {"ean": SALAD, "quantity": 1}
+    ]});
+    let result = call_tool(&client, "add_to_cart_batch", args).await.unwrap();
+    assert_eq!(result["verified_eans"], json!([BANANA]));
+    assert_eq!(result["unverified_eans"], json!([SALAD]));
+    assert!(result["stopped_reason"].is_string());
+    assert_eq!(api.mutations().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_search_keeps_order_history_opt_in() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let args = json!({"store_id":STORE,"queries":["salaatti"," salaatti "]});
+    let result = call_tool(&client, "search_products_batch", args)
+        .await
+        .unwrap();
+    assert!(result["delivered_orders_checked"].is_null());
+    assert_eq!(api.calls().len(), 1);
     Ok(())
 }
