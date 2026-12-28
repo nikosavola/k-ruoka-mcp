@@ -724,7 +724,8 @@ impl Session {
 
         let expr = fetch_script(method, path, body, build.as_deref());
         let value = evaluate(page, &expr).await?;
-        let raw: RawResponse = serde_json::from_value(value)
+        let raw: RawResponse = value
+            .into_value()
             .context("unexpected shape from the in-page fetch helper")
             .map_err(ApiError::Other)?;
 

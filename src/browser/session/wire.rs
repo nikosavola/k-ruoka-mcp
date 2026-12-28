@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use chromiumoxide::cdp::js_protocol::runtime::EvaluateParams;
-use chromiumoxide::{Page, error::CdpError};
+use chromiumoxide::{Page, error::CdpError, js::EvaluationResult};
 use serde::Deserialize;
 
 use super::ApiError;
@@ -156,18 +156,16 @@ pub(super) fn cdp_error_to_api_error(what: &str, e: CdpError) -> ApiError {
     }
 }
 
-pub(crate) async fn evaluate(page: &Page, expr: &str) -> Result<serde_json::Value, ApiError> {
+pub(crate) async fn evaluate(page: &Page, expr: &str) -> Result<EvaluationResult, ApiError> {
     let params = EvaluateParams::builder()
         .expression(expr)
         .await_promise(true)
         .return_by_value(true)
         .build()
         .map_err(|e| ApiError::Other(anyhow::anyhow!("building EvaluateParams: {e}")))?;
-    let result = page
-        .evaluate(params)
+    page.evaluate(params)
         .await
-        .map_err(|e| cdp_error_to_api_error("page evaluation", e))?;
-    Ok(result.value().cloned().unwrap_or(serde_json::Value::Null))
+        .map_err(|e| cdp_error_to_api_error("page evaluation", e))
 }
 
 #[cfg(test)]
