@@ -148,6 +148,8 @@ lösenord.** Kör `login` igen när sessionen går ut.
 Chrome startar först vid det första verktygsanropet, så servern kostar ingenting förrän du
 använder den.
 
+För fjärrklienter, se [Streamable HTTP i den engelska guiden](README.md#remote-clients-streamable-http).
+
 ## Verktyg
 
 | Verktyg | Vad det gör |
