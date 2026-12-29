@@ -145,6 +145,17 @@ async fn health_is_available_without_mcp_headers_or_browser_activity() {
 }
 
 #[tokio::test]
+async fn mcp_only_accepts_the_exact_path() {
+    let app = app(&MockApi::new(), HttpConfig::default());
+    for path in ["/mcp/", "/mcp/extra"] {
+        let mut request = rpc(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+        *request.uri_mut() = path.parse().unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
+#[tokio::test]
 async fn rejects_untrusted_hosts_and_origins_before_dispatch() {
     let api = MockApi::new();
     let app = app(&api, HttpConfig::default());

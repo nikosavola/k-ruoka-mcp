@@ -39,7 +39,7 @@ pub fn router(handler: CartServer, config: HttpConfig, cancellation: Cancellatio
         transport,
     );
     Router::new()
-        .nest_service("/mcp", service)
+        .route_service("/mcp", service)
         .route_layer(middleware::from_fn_with_state(
             Arc::new(config.allowed_origins),
             validate_origin,
