@@ -6,6 +6,8 @@
 //! so a K-Ruoka deploy that adds or drops a field degrades the output rather
 //! than failing the call.
 
+pub mod discounts;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -358,12 +360,16 @@ pub struct Brand {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MobileScan {
+    #[serde(rename = "discountLimited")]
+    pub discount_limited: Option<bool>,
     #[serde(default)]
     pub pricing: Option<MobileScanPricing>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MobileScanPricing {
+    pub discount: Option<serde_json::Value>,
+    pub batch: Option<serde_json::Value>,
     #[serde(default)]
     pub normal: Option<NormalPrice>,
 }
@@ -403,6 +409,8 @@ pub struct ProductSearchView {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProductView {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub discounts: Vec<discounts::Discount>,
     /// Pass this as `ean` to `add_to_cart`.
     pub ean: String,
     pub name: String,
@@ -438,6 +446,7 @@ impl From<SearchProduct> for ProductView {
             .and_then(|m| m.pricing.as_ref())
             .and_then(|p| p.normal.as_ref());
         Self {
+            discounts: vec![],
             ean: p.ean,
             name: p.localized_name.best(),
             brand: p.brand.and_then(|b| b.name),

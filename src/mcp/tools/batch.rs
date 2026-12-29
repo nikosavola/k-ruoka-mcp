@@ -67,7 +67,10 @@ impl CartServer {
             }
             match timeout_at(deadline, catalog.search_products(&store, query, Some(5))).await {
                 Ok(Ok(found)) => {
-                    results.insert(query.to_owned(), ProductSearchView::from(found));
+                    results.insert(
+                        query.to_owned(),
+                        ProductSearchView::for_store(found, &store),
+                    );
                 }
                 Ok(Err(err)) if results.is_empty() => return Err(to_tool_failure(err)),
                 _ => {
