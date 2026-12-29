@@ -28,6 +28,9 @@ pub struct Discount {
     pub valid_until: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remaining_redemptions: Option<u32>,
+    /// Campaign cap in items. The account may have used part of it already.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_items: Option<u32>,
     /// Alternatives sharing this index draw on one allowance in this response.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub personal_offer_index: Option<usize>,
@@ -43,6 +46,7 @@ struct Campaign {
     sold_by: SoldBy,
     is_approximate: bool,
     amount: Option<u16>,
+    max_items: Option<u32>,
     start_date: String,
     end_date: String,
 }
@@ -52,7 +56,7 @@ struct Availability {
     web: bool,
 }
 
-fn cents(price: f64) -> Option<u32> {
+pub(crate) fn cents(price: f64) -> Option<u32> {
     let scaled = price * 100.0;
     if !(0.0..=f64::from(u32::MAX)).contains(&scaled) || (scaled.round() - scaled).abs() > 0.000_001
     {
@@ -74,7 +78,10 @@ fn campaign(raw: &serde_json::Value, batch: bool, at: Timestamp) -> Option<Disco
         (false, None | Some(1)) => 1,
         _ => return None,
     };
-    if !offer.discount_availability.web
+    if offer
+        .max_items
+        .is_some_and(|max| max < u32::from(bundle_size))
+        || !offer.discount_availability.web
         || offer.unit != DEFAULT_UNIT
         || offer.is_approximate
         || offer.sold_by.kind.as_deref() != Some("piece")
@@ -89,6 +96,7 @@ fn campaign(raw: &serde_json::Value, batch: bool, at: Timestamp) -> Option<Disco
         bundle_size,
         valid_until: offer.end_date,
         remaining_redemptions: None,
+        max_items: offer.max_items,
         personal_offer_index: None,
     })
 }
@@ -110,8 +118,10 @@ fn package_count(unit: &str) -> Option<u16> {
         Some(label) => (first.parse().ok()?, label),
         None => (1, first),
     };
-    (size > 0 && parts.next().is_none() && matches!(label, "kpl" | "ps" | "pkt" | "rs" | "prk"))
-        .then_some(size)
+    (size > 0
+        && parts.next().is_none()
+        && matches!(label, "kpl" | "ps" | "pkt" | "rs" | "prk" | "tlk"))
+    .then_some(size)
 }
 
 fn personal(offer: &PersonalOffer, index: usize, ean: &str, at: Timestamp) -> Option<Discount> {
@@ -132,6 +142,7 @@ fn personal(offer: &PersonalOffer, index: usize, ean: &str, at: Timestamp) -> Op
         price_cents: cents(pricing.price?)?,
         valid_until: until.clone(),
         remaining_redemptions: offer.remaining_quantity,
+        max_items: None,
         personal_offer_index: Some(index),
     })
 }
@@ -143,7 +154,8 @@ fn cheapest(deals: &[Discount], normal: u32, quantity: u16) -> Option<Estimate> 
         .enumerate()
         .filter_map(|(index, deal)| {
             let bundles = u32::from(quantity / deal.bundle_size)
-                .min(deal.remaining_redemptions.unwrap_or(u32::MAX));
+                .min(deal.remaining_redemptions.unwrap_or(u32::MAX))
+                .min(deal.max_items.unwrap_or(u32::MAX) / u32::from(deal.bundle_size));
             if bundles == 0 {
                 return None;
             }
@@ -169,7 +181,7 @@ pub(crate) struct Pricing<'a> {
 }
 
 impl Pricing<'_> {
-    fn product(&self, p: SearchProduct) -> ProductView {
+    pub(crate) fn product(&self, p: SearchProduct) -> ProductView {
         let eligible = p.is_packaged_at(self.store)
             && !p.ean.is_empty()
             && p.ean.bytes().all(|b| b.is_ascii_digit());
@@ -341,8 +353,19 @@ mod tests {
     }
 
     #[test]
+    fn campaign_cap_limits_complete_bundles_without_claiming_remaining_uses() {
+        let mut raw = product();
+        raw["mobilescan"]["pricing"]["batch"]["maxItems"] = json!(3);
+        raw["mobilescan"]["pricing"]["discount"] = json!(null);
+        let deals = evaluate(raw);
+        assert_eq!(deals[0].max_items, Some(3));
+        assert_eq!(deals[0].remaining_redemptions, None);
+        assert_eq!(cheapest(&deals, 239, 4).unwrap().total_cents, 878);
+    }
+
+    #[test]
     fn personal_units_and_limits() {
-        for unit in ["ps", "rs", "prk", "pkt", "kpl"] {
+        for unit in ["ps", "rs", "prk", "tlk", "pkt", "kpl"] {
             let mut raw = offer();
             raw["pricing"] = json!({"unit":{"fi":unit},"price":1.25});
             let view = quote(raw, 2);

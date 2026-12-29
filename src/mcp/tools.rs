@@ -23,6 +23,7 @@ use crate::browser::history::History;
 use crate::browser::offers::Offers;
 use crate::browser::session::ApiError;
 use crate::browser::shopping_lists::ShoppingLists;
+use crate::browser::store_offers::{StoreOffers, browse};
 use crate::login_flow::{LoginFlow, LoginProgress};
 use crate::types::{
     CartView, DEFAULT_UNIT, OrderListView, OrderSummaryView, OrderView, PersonalOffersView,
@@ -59,6 +60,21 @@ pub struct SetDefaultStoreArg {
 #[serde(rename_all = "camelCase")]
 pub struct DefaultStoreStatus {
     pub default_store: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StoreOffersArg {
+    #[schemars(description = STORE_ID_OPT_DESC)]
+    pub store_id: Option<String>,
+    /// Omit for featured offers and category slugs. Use a returned slug for a category.
+    pub category: Option<String>,
+    /// Use the previous nextOffset to browse the same category.
+    pub offset: Option<u32>,
+    /// Minimum percentage saved on a complete bundle, 0 to 100.
+    pub min_percent: Option<u8>,
+    /// Future RFC3339 delivery time with offset. Filters current campaigns by validity.
+    pub delivery_at: Option<String>,
 }
 
 const LIMIT_DESC: &str = "How many results to return. Defaults to 10, capped at 50.";
@@ -581,6 +597,50 @@ impl CartServer {
             });
         }
         Ok(Json(view))
+    }
+
+    #[tool(
+        annotations(
+            title = "Browse store offers",
+            read_only_hint = true,
+            idempotent_hint = true
+        ),
+        description = "Browse online store and Plussa deals. Default is featured plus category slugs. Ranks up to 12 promotions per page by percent saved, with one eligible package example per promotion. Never claim store-wide coverage. Check unresolvedGroups and nextOffset. Prices in cents cover the whole bundle. Plussa requires membership. Use get_personal_offers for OmaPlussa and search_products to compare exact quantities."
+    )]
+    async fn get_store_offers(
+        &self,
+        Parameters(args): Parameters<StoreOffersArg>,
+    ) -> Result<Json<StoreOffers>, ToolFailure> {
+        let store = self.resolve_store(args.store_id)?;
+        let at = delivery_time(args.delivery_at.as_deref())?;
+        let category = args.category.as_deref().unwrap_or("featured");
+        let minimum = args.min_percent.unwrap_or_default();
+        if minimum > 100
+            || category.is_empty()
+            || category.len() > 120
+            || !category
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return Err(ToolFailure(
+                "Use a returned category slug and min_percent between 0 and 100.".into(),
+            ));
+        }
+        tokio::time::timeout(
+            Duration::from_secs(24),
+            browse(
+                &*self.api,
+                &store,
+                category,
+                args.offset.unwrap_or_default(),
+                minimum,
+                at,
+            ),
+        )
+        .await
+        .map_err(|_| ToolFailure("Store offer lookup timed out. Coverage is unknown.".into()))?
+        .map(Json)
+        .map_err(to_tool_failure)
     }
 
     #[tool(

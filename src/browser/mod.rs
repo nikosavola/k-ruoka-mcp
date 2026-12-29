@@ -6,3 +6,5 @@ pub mod session;
 pub mod shopping_lists;
 
 pub use session::{ApiError, KrApi, LaunchMode, Session};
+
+pub(crate) mod store_offers;

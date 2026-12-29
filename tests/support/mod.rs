@@ -385,6 +385,9 @@ fn package_lookup(path: &str) -> Option<Value> {
 
 /// Read-only endpoints whose answer depends on nothing but the request.
 fn canned_response(path: &str, body: Option<&Value>) -> Option<Value> {
+    if let Some(reply) = body.and_then(|b| store_promotions(path, b)) {
+        return Some(reply);
+    }
     if let Some(hit) = package_lookup(path) {
         return Some(hit);
     }
@@ -861,4 +864,42 @@ fn shopping_history(rest: &str, no_orders: bool) -> Result<Value, ApiError> {
         .map(|(o, status, editable)| order_json(o, status, *editable, false))
         .collect();
     Ok(json!({ "offset": offset, "limit": limit, "data": data }))
+}
+
+fn promotion(ean: &str, price: f64, bundle: u16) -> Value {
+    let mut offer = json!({"campaignId":"chain","price":price,"unit":"kpl","isApproximate":false,
+        "soldBy":{"kind":"piece"},"discountAvailability":{"web":true},"discountType":"PLUSSA",
+        "startDate":"2020-01-01T00:00:00Z","endDate":"2080-01-01T00:00:00Z","maxItems":4});
+    let key = if bundle > 1 {
+        offer["amount"] = json!(bundle);
+        "batch"
+    } else {
+        "discount"
+    };
+    json!({"product":{"ean":ean,"localizedName":{"finnish":"Testi"},"store":{"id":STORE,"isLocal":false},
+        "isAvailable":true,"mobilescan":{"discountLimited":false,"pricing":{
+        "normal":{"price":5.0,"unit":"kpl","isApproximate":false,"soldBy":{"kind":"piece"}},(key):offer}}}})
+}
+
+fn store_promotions(path: &str, body: &Value) -> Option<Value> {
+    match path {
+        "/kr-api/offer-categories" => {
+            Some(json!({"offerCategories":[{"slug":"juomat","count":20}]}))
+        }
+        "/kr-api/offer-category" => Some(json!({"totalHits":20,"offers":[
+            {"id":"a","campaignId":"chain","product":promotion(BANANA,4.0,1)},
+            {"id":"b","campaignId":"chain","localizedTitle":{"finnish":"Kahvit"}},
+            {"id":"c","campaignId":"other","product":promotion(SALAD,1.0,1)},
+            {"id":"d","campaignId":"chain","product":promotion(BANANA,4.0,1)}
+        ]})),
+        "/kr-api/fetch-offers" if body["storeId"] == NO_OFFERS_STORE => {
+            Some(json!({"error":"missing"}))
+        }
+        "/kr-api/fetch-offers" => Some(json!({"offers":[
+            {"id":"b","campaignId":"chain","localizedTitle":{"finnish":"Kahvit"},
+              "products":[promotion(OFFER_COFFEE_A,7.0,2),promotion(OFFER_COFFEE_B,6.0,2)]},
+            {"id":"unknown","campaignId":"chain","products":[promotion(SALAD,1.0,1)]}
+        ]})),
+        _ => None,
+    }
 }
