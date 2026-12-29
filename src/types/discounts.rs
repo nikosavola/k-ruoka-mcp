@@ -5,7 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    DEFAULT_UNIT, ProductSearchResponse, ProductSearchView, ProductView, SearchProduct, SoldBy,
+    DEFAULT_UNIT, PersonalOffer, ProductSearchResponse, ProductSearchView, ProductView,
+    SearchProduct, SoldBy,
 };
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
@@ -13,6 +14,8 @@ use super::{
 pub enum Source {
     Standard,
     Plussa,
+    #[serde(skip_deserializing)]
+    OmaPlussa,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -23,6 +26,11 @@ pub struct Discount {
     pub price_cents: u32,
     pub bundle_size: u16,
     pub valid_until: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining_redemptions: Option<u32>,
+    /// Alternatives sharing this index draw on one allowance in this response.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub personal_offer_index: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -80,57 +88,147 @@ fn campaign(raw: &serde_json::Value, batch: bool, at: Timestamp) -> Option<Disco
         price_cents: cents(offer.price)?,
         bundle_size,
         valid_until: offer.end_date,
+        remaining_redemptions: None,
+        personal_offer_index: None,
     })
 }
 
-fn discounts(p: &SearchProduct, store: &str, at: Timestamp) -> Vec<Discount> {
-    if !p.is_packaged_at(store) || p.ean.is_empty() {
-        return vec![];
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Estimate {
+    pub source: Source,
+    pub discount_index: usize,
+    pub quantity: u16,
+    pub total_cents: u64,
+    pub savings_cents: u64,
+}
+
+fn package_count(unit: &str) -> Option<u16> {
+    let mut parts = unit.split_whitespace();
+    let first = parts.next()?;
+    let (size, label) = match parts.next() {
+        Some(label) => (first.parse().ok()?, label),
+        None => (1, first),
+    };
+    (size > 0 && parts.next().is_none() && matches!(label, "kpl" | "ps" | "pkt" | "rs" | "prk"))
+        .then_some(size)
+}
+
+fn personal(offer: &PersonalOffer, index: usize, ean: &str, at: Timestamp) -> Option<Discount> {
+    let pricing = offer.pricing.as_ref()?;
+    let until = offer.valid_until.as_ref()?;
+    if offer.remaining_quantity? == 0
+        || until.parse::<Timestamp>().ok()? < at
+        || !offer
+            .products
+            .iter()
+            .any(|p| p.product.is_available && p.product.ean == ean)
+    {
+        return None;
     }
-    let Some(scan) = &p.mobilescan else {
-        return vec![];
-    };
-    let Some(pricing) = &scan.pricing else {
-        return vec![];
-    };
-    let Some(normal) = pricing
-        .normal
-        .as_ref()
-        .and_then(|n| n.price)
-        .and_then(cents)
-    else {
-        return vec![];
-    };
-    if scan.discount_limited != Some(false) {
-        return vec![];
-    }
-    [(&pricing.discount, false), (&pricing.batch, true)]
-        .into_iter()
-        .filter_map(|(raw, batch)| campaign(raw.as_ref()?, batch, at))
-        .filter(|deal| {
-            u64::from(deal.price_cents) < u64::from(normal) * u64::from(deal.bundle_size)
+    Some(Discount {
+        source: Source::OmaPlussa,
+        bundle_size: package_count(pricing.unit.as_ref()?.fi.as_deref()?)?,
+        price_cents: cents(pricing.price?)?,
+        valid_until: until.clone(),
+        remaining_redemptions: offer.remaining_quantity,
+        personal_offer_index: Some(index),
+    })
+}
+
+fn cheapest(deals: &[Discount], normal: u32, quantity: u16) -> Option<Estimate> {
+    let regular = u64::from(normal) * u64::from(quantity);
+    deals
+        .iter()
+        .enumerate()
+        .filter_map(|(index, deal)| {
+            let bundles = u32::from(quantity / deal.bundle_size)
+                .min(deal.remaining_redemptions.unwrap_or(u32::MAX));
+            if bundles == 0 {
+                return None;
+            }
+            let savings = (u64::from(normal) * u64::from(deal.bundle_size)
+                - u64::from(deal.price_cents))
+                * u64::from(bundles);
+            Some(Estimate {
+                source: deal.source,
+                discount_index: index,
+                quantity,
+                total_cents: regular - savings,
+                savings_cents: savings,
+            })
         })
-        .collect()
+        .min_by_key(|e| (e.total_cents, e.source != Source::Standard))
+}
+
+pub(crate) struct Pricing<'a> {
+    pub store: &'a str,
+    pub at: Timestamp,
+    pub personal: &'a [PersonalOffer],
+    pub quantity: u16,
+}
+
+impl Pricing<'_> {
+    fn product(&self, p: SearchProduct) -> ProductView {
+        let eligible = p.is_packaged_at(self.store)
+            && !p.ean.is_empty()
+            && p.ean.bytes().all(|b| b.is_ascii_digit());
+        let mut deals = vec![];
+        if eligible
+            && let Some(scan) = &p.mobilescan
+            && scan.discount_limited != Some(true)
+            && let Some(pricing) = &scan.pricing
+        {
+            if scan.discount_limited == Some(false) {
+                deals.extend(
+                    [(&pricing.discount, false), (&pricing.batch, true)]
+                        .into_iter()
+                        .filter_map(|(raw, batch)| campaign(raw.as_ref()?, batch, self.at)),
+                );
+            }
+            deals.extend(
+                self.personal
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, o)| personal(o, i, &p.ean, self.at)),
+            );
+        }
+        let mut view = ProductView::from(p);
+        if !deals.is_empty()
+            && let Some(normal) = view.price.and_then(cents)
+        {
+            deals.retain(|d| {
+                u64::from(d.price_cents) < u64::from(normal) * u64::from(d.bundle_size)
+            });
+            view.best_deal = cheapest(&deals, normal, self.quantity);
+            view.discounts = deals;
+        }
+        view
+    }
+
+    pub fn search(&self, found: ProductSearchResponse) -> ProductSearchView {
+        ProductSearchView {
+            scanned_hits: found.result.len(),
+            personal_offers_unavailable: None,
+            total_hits: found.total_hits,
+            results: found
+                .result
+                .into_iter()
+                .map(|h| self.product(h.product))
+                .collect(),
+        }
+    }
 }
 
 impl ProductSearchView {
     pub(crate) fn for_store(found: ProductSearchResponse, store: &str) -> Self {
-        let at = Timestamp::now();
-        let results = found
-            .result
-            .into_iter()
-            .map(|hit| {
-                let discounts = discounts(&hit.product, store, at);
-                ProductView {
-                    discounts,
-                    ..hit.product.into()
-                }
-            })
-            .collect();
-        Self {
-            total_hits: found.total_hits,
-            results,
+        Pricing {
+            store,
+            at: Timestamp::now(),
+            personal: &[],
+            quantity: 1,
         }
+        .search(found)
     }
 }
 
@@ -161,11 +259,14 @@ mod tests {
     }
 
     fn evaluate(raw: serde_json::Value) -> Vec<Discount> {
-        discounts(
-            &serde_json::from_value(raw).unwrap(),
-            "N123",
-            "2026-01-12T00:00:00Z".parse().unwrap(),
-        )
+        Pricing {
+            store: "N123",
+            at: "2026-01-12T00:00:00Z".parse().unwrap(),
+            personal: &[],
+            quantity: 1,
+        }
+        .product(serde_json::from_value(raw).unwrap())
+        .discounts
     }
 
     #[test]
@@ -214,6 +315,67 @@ mod tests {
             let deals = evaluate(raw);
             assert_eq!(deals.len(), 1, "{field}");
             assert_eq!(deals[0].source, Source::Plussa);
+        }
+    }
+
+    fn offer() -> serde_json::Value {
+        json!({"pricing":{"price":4.00,"unit":{"fi":"3 kpl"}},"remainingQuantity":1,
+            "validUntil":"2026-01-15T00:00:00Z",
+            "products":[{"product":{"ean":"1234567890128","isAvailable":true}}]})
+    }
+
+    fn quote(raw: serde_json::Value, quantity: u16) -> ProductView {
+        Pricing {
+            store: "N123",
+            at: "2026-01-12T00:00:00Z".parse().unwrap(),
+            personal: &[serde_json::from_value(raw).unwrap()],
+            quantity,
+        }
+        .product(serde_json::from_value(product()).unwrap())
+    }
+
+    #[test]
+    fn exact_quantity_without_stacking() {
+        for (n, source, total) in [
+            (1, Source::Standard, 210),
+            (2, Source::Plussa, 400),
+            (3, Source::OmaPlussa, 400),
+            (4, Source::OmaPlussa, 639),
+            (6, Source::OmaPlussa, 1117),
+            (10, Source::Plussa, 2000),
+        ] {
+            let view = quote(offer(), n);
+            let best = view.best_deal.unwrap();
+            assert_eq!(best.source, source, "{n}");
+            assert_eq!(best.total_cents, total, "{n}");
+            assert_eq!(best.savings_cents, 239 * u64::from(n) - total);
+        }
+    }
+
+    #[test]
+    fn personal_units_and_limits() {
+        for unit in ["ps", "rs", "prk", "pkt", "kpl"] {
+            let mut raw = offer();
+            raw["pricing"] = json!({"unit":{"fi":unit},"price":1.25});
+            let view = quote(raw, 2);
+            assert_eq!(view.best_deal.unwrap().total_cents, 364);
+            assert_eq!(view.discounts[2].remaining_redemptions, Some(1));
+        }
+        for (path, value) in [
+            ("/products/0/product/ean", json!("1234567890129")),
+            ("/products/0/product/isAvailable", json!(false)),
+            ("/remainingQuantity", json!(0)),
+            ("/remainingQuantity", json!(null)),
+            ("/validUntil", json!("2026-01-12T00:59:59+01:00")),
+            ("/validUntil", json!(null)),
+            ("/pricing/price", json!(null)),
+            ("/pricing/unit/fi", json!("0 kpl")),
+            ("/pricing/unit/fi", json!("kg")),
+            ("/pricing/unit/fi", json!("3 kpl + 1")),
+        ] {
+            let mut raw = offer();
+            *raw.pointer_mut(path).unwrap() = value;
+            assert_eq!(quote(raw, 3).discounts.len(), 2, "{path}");
         }
     }
 }

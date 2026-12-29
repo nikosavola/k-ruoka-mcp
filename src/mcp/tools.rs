@@ -1,8 +1,12 @@
 //! The cart tool surface.
 
 mod batch;
+use crate::types::{PersonalOffer, discounts::Pricing};
+use jiff::Timestamp;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::time::{Instant, timeout_at};
 
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{ContentBlock, Implementation, IntoContents, ServerCapabilities, ServerConfig};
@@ -75,6 +79,14 @@ pub struct StartLoginArg {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SearchProductsArg {
+    /// Include private `OmaPlussa` offers for the signed-in account.
+    pub include_personal_offers: Option<bool>,
+    /// Filter the first limit hits to offers. With quantity, require actual savings.
+    pub offers_only: Option<bool>,
+    /// Packages per EAN, 1 to 999. Defaults to one for bestDeal.
+    pub quantity: Option<u16>,
+    /// Future RFC3339 delivery time with offset. Defaults to now.
+    pub delivery_at: Option<String>,
     #[schemars(description = STORE_ID_OPT_DESC)]
     pub store_id: Option<String>,
     #[schemars(
@@ -259,7 +271,36 @@ pub struct CartServer {
     tool_router: ToolRouter<Self>,
 }
 
+fn delivery_time(value: Option<&str>) -> Result<Option<Timestamp>, ToolFailure> {
+    let Some(value) = value else { return Ok(None) };
+    let time = value
+        .parse::<Timestamp>()
+        .map_err(|_| ToolFailure("Use an RFC3339 delivery_at with a time zone.".into()))?;
+    if time <= Timestamp::now() {
+        return Err(ToolFailure("delivery_at must be in the future.".into()));
+    }
+    Ok(Some(time))
+}
+
 impl CartServer {
+    async fn lookup_personal(
+        &self,
+        store: &str,
+        requested: bool,
+        deadline: Instant,
+    ) -> (Vec<PersonalOffer>, Option<bool>) {
+        if !requested {
+            return (vec![], None);
+        }
+        if Instant::now() < deadline
+            && let Ok(Ok(response)) =
+                timeout_at(deadline, self.offers().personal_offers(store)).await
+        {
+            return (response.offers, Some(false));
+        }
+        (vec![], Some(true))
+    }
+
     pub fn new(api: Arc<dyn KrApi>) -> Self {
         Self {
             api,
@@ -497,19 +538,49 @@ impl CartServer {
         description = "Find products by name and get their EAN barcodes. Read-only. This is \
                        how you get the `ean` that add_to_cart needs, so call it first when \
                        the user names a product rather than a barcode. Results are specific \
-                       to the store. Price is regular. Discounts show online bundle totals in euro cents. Plussa requires membership."
+                       to the store. Price is regular. Discounts show online bundle totals in euro cents. Plussa requires membership. Set include_personal_offers for OmaPlussa. bestDeal estimates one EAN independently, without stacking. Compare totals for the packages needed. Empty personal offers may mean signed out."
     )]
     async fn search_products(
         &self,
         Parameters(arg): Parameters<SearchProductsArg>,
     ) -> Result<Json<ProductSearchView>, ToolFailure> {
         let store_id = self.resolve_store(arg.store_id)?;
+        let at = delivery_time(arg.delivery_at.as_deref())?;
+        let quantity = arg.quantity.unwrap_or(1);
+        if !(1..=999).contains(&quantity) {
+            return Err(ToolFailure("Use 1 to 999 packages.".into()));
+        }
+        let deadline = Instant::now() + Duration::from_secs(24);
         let found = self
             .catalog()
             .search_products(&store_id, &arg.query, arg.limit)
             .await
             .map_err(to_tool_failure)?;
-        Ok(Json(ProductSearchView::for_store(found, &store_id)))
+        let (personal, unavailable) = self
+            .lookup_personal(
+                &store_id,
+                arg.include_personal_offers.unwrap_or(false),
+                deadline,
+            )
+            .await;
+        let mut view = Pricing {
+            store: &store_id,
+            at: at.unwrap_or_else(Timestamp::now),
+            personal: &personal,
+            quantity,
+        }
+        .search(found);
+        view.personal_offers_unavailable = unavailable;
+        if arg.offers_only.unwrap_or(false) {
+            view.results.retain(|p| {
+                if arg.quantity.is_some() {
+                    p.best_deal.is_some()
+                } else {
+                    !p.discounts.is_empty()
+                }
+            });
+        }
+        Ok(Json(view))
     }
 
     #[tool(
