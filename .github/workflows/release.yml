@@ -214,4 +214,5 @@ jobs:
           #
           # The wheels are attached so the binaries are downloadable without PyPI, and
           # the standalone archives so `cargo binstall` and a plain download work at all.
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes dist/*
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$TAG" --generate-notes dist/*
