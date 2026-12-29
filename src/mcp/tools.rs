@@ -396,7 +396,7 @@ fn to_tool_failure(e: ApiError) -> ToolFailure {
 impl CartServer {
     #[tool(
         annotations(read_only_hint = true, idempotent_hint = true),
-        description = "Search 1 to 8 Finnish product queries in one store. Set use_history=true to count past purchases of these available EANs in up to five recent delivered orders. Counts are preferences only. Retry only unfinished_queries in smaller batches. Missing history is not a negative preference."
+        description = "Search 1 to 8 Finnish product queries in one store. Set use_history=true to count past purchases of these available EANs in up to five recent delivered orders. Counts are preferences only. Retry only unfinished_queries in smaller batches. Missing history is not a negative preference. Discounts are online bundle totals in euro cents. Plussa requires membership."
     )]
     async fn search_products_batch(
         &self,
@@ -497,7 +497,7 @@ impl CartServer {
         description = "Find products by name and get their EAN barcodes. Read-only. This is \
                        how you get the `ean` that add_to_cart needs, so call it first when \
                        the user names a product rather than a barcode. Results are specific \
-                       to the store: price and availability differ between them."
+                       to the store. Price is regular. Discounts show online bundle totals in euro cents. Plussa requires membership."
     )]
     async fn search_products(
         &self,
@@ -509,7 +509,7 @@ impl CartServer {
             .search_products(&store_id, &arg.query, arg.limit)
             .await
             .map_err(to_tool_failure)?;
-        Ok(Json(found.into()))
+        Ok(Json(ProductSearchView::for_store(found, &store_id)))
     }
 
     #[tool(

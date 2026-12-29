@@ -872,6 +872,7 @@ dependencies = [
  "chromiumoxide",
  "clap",
  "futures",
+ "jiff",
  "libc",
  "rmcp",
  "schemars",
