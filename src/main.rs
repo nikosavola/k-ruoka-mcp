@@ -1,5 +1,5 @@
 use anyhow::Result;
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::net::{IpAddr, SocketAddr};
 
 use k_ruoka_mcp::{login, mcp};
@@ -39,7 +39,7 @@ enum Transport {
     StreamableHttp,
 }
 
-#[derive(Args)]
+#[derive(Parser)]
 struct ServeArgs {
     #[arg(long, value_enum, env = "K_RUOKA_TRANSPORT", default_value_t = Transport::Stdio)]
     transport: Transport,
@@ -58,20 +58,21 @@ struct ServeArgs {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    match Cli::parse().command {
-        None => mcp::serve().await,
-        Some(Command::Serve(args)) => match args.transport {
-            Transport::Stdio => mcp::serve().await,
-            Transport::StreamableHttp => {
-                let address = SocketAddr::new(args.http_host, args.http_port);
-                let config = mcp::http::HttpConfig {
-                    allowed_hosts: args.allowed_host,
-                    allowed_origins: args.allowed_origin,
-                };
-                mcp::serve_http(address, config).await
-            }
-        },
-        Some(Command::Login { port, store_id }) => login::run(port, &store_id).await,
+    let args = match Cli::parse().command {
+        None => ServeArgs::parse(),
+        Some(Command::Serve(args)) => args,
+        Some(Command::Login { port, store_id }) => return login::run(port, &store_id).await,
+    };
+    match args.transport {
+        Transport::Stdio => mcp::serve().await,
+        Transport::StreamableHttp => {
+            let address = SocketAddr::new(args.http_host, args.http_port);
+            let config = mcp::http::HttpConfig {
+                allowed_hosts: args.allowed_host,
+                allowed_origins: args.allowed_origin,
+            };
+            mcp::serve_http(address, config).await
+        }
     }
 }
 
