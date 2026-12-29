@@ -65,6 +65,7 @@ async fn advertises_itself_and_its_tools() -> anyhow::Result<()> {
             "get_order",
             "get_personal_offers",
             "get_shopping_list",
+            "get_store_offers",
             "list_orders",
             "list_shopping_lists",
             "login_status",
@@ -1991,5 +1992,77 @@ async fn offer_lookup_failure_keeps_products_and_bad_inputs_make_no_requests() -
     .unwrap();
     assert_eq!(view["personalOffersUnavailable"], true);
     assert_eq!(view["results"][0]["ean"], BANANA);
+    Ok(())
+}
+
+#[tokio::test]
+async fn featured_offers_rank_verified_online_bundles() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let result = call_tool(&client, "get_store_offers", json!({"store_id":STORE}))
+        .await
+        .unwrap();
+    assert_eq!(result["category"], "featured");
+    assert_eq!(result["categories"][0]["slug"], "juomat");
+    assert_eq!(result["scannedOffers"], 4);
+    assert_eq!(result["totalOffers"], 20);
+    assert_eq!(result["nextOffset"], 4);
+    assert_eq!(result["offers"].as_array().unwrap().len(), 2);
+    let first = &result["offers"][0];
+    assert_eq!(first["ean"], OFFER_COFFEE_B);
+    assert_eq!(first["discount"]["source"], "plussa");
+    assert_eq!(first["discount"]["bundleSize"], 2);
+    assert_eq!(first["discount"]["remainingRedemptions"], 2);
+    assert_eq!(first["regularBundleCents"], 1000);
+    assert_eq!(first["savingsCents"], 400);
+    assert_eq!(first["percentOff"], 40);
+    assert_eq!(result["offers"][1]["ean"], BANANA);
+    let calls = api.calls();
+    assert_eq!(calls.len(), 3);
+    assert!(
+        calls
+            .iter()
+            .all(|c| c.body.as_ref().unwrap()["storeId"] == STORE)
+    );
+    assert_eq!(
+        calls[1].body.as_ref().unwrap()["category"],
+        json!({"kind":"edge"})
+    );
+    assert_eq!(calls[2].body.as_ref().unwrap()["offerIds"], json!(["b"]));
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn category_offer_filters_keep_pagination_and_report_incomplete_results() -> anyhow::Result<()>
+{
+    let (client, api) = connect(MockApi::new()).await?;
+    for args in [
+        json!({"category":"../bad","store_id":STORE}),
+        json!({"min_percent":101,"store_id":STORE}),
+    ] {
+        assert!(call_tool(&client, "get_store_offers", args).await.is_err());
+    }
+    assert!(api.calls().is_empty());
+    let mut args = json!({"store_id":STORE,"category":"juomat","offset":16,"min_percent":40});
+    let view = call_tool(&client, "get_store_offers", args.clone())
+        .await
+        .unwrap();
+    assert_eq!(view["offers"].as_array().unwrap().len(), 1);
+    assert!(view["nextOffset"].is_null());
+    let calls = api.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[0].body.as_ref().unwrap()["category"],
+        json!({"kind":"productCategory","slug":"juomat"})
+    );
+    assert_eq!(calls[0].body.as_ref().unwrap()["offset"], 16);
+    args["delivery_at"] = json!("2081-01-01T00:00:00Z");
+    let late = call_tool(&client, "get_store_offers", args.clone())
+        .await
+        .unwrap();
+    assert_eq!(late["offers"], json!([]));
+    args["store_id"] = json!(NO_OFFERS_STORE);
+    let partial = call_tool(&client, "get_store_offers", args).await.unwrap();
+    assert_eq!(partial["unresolvedGroups"], 1);
     Ok(())
 }

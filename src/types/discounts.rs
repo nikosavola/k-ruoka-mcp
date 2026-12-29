@@ -43,6 +43,7 @@ struct Campaign {
     sold_by: SoldBy,
     is_approximate: bool,
     amount: Option<u16>,
+    max_items: Option<u32>,
     start_date: String,
     end_date: String,
 }
@@ -52,7 +53,7 @@ struct Availability {
     web: bool,
 }
 
-fn cents(price: f64) -> Option<u32> {
+pub(crate) fn cents(price: f64) -> Option<u32> {
     let scaled = price * 100.0;
     if !(0.0..=f64::from(u32::MAX)).contains(&scaled) || (scaled.round() - scaled).abs() > 0.000_001
     {
@@ -74,7 +75,10 @@ fn campaign(raw: &serde_json::Value, batch: bool, at: Timestamp) -> Option<Disco
         (false, None | Some(1)) => 1,
         _ => return None,
     };
-    if !offer.discount_availability.web
+    if offer
+        .max_items
+        .is_some_and(|max| max < u32::from(bundle_size))
+        || !offer.discount_availability.web
         || offer.unit != DEFAULT_UNIT
         || offer.is_approximate
         || offer.sold_by.kind.as_deref() != Some("piece")
@@ -88,7 +92,7 @@ fn campaign(raw: &serde_json::Value, batch: bool, at: Timestamp) -> Option<Disco
         price_cents: cents(offer.price)?,
         bundle_size,
         valid_until: offer.end_date,
-        remaining_redemptions: None,
+        remaining_redemptions: offer.max_items.map(|n| n / u32::from(bundle_size)),
         personal_offer_index: None,
     })
 }
@@ -110,8 +114,10 @@ fn package_count(unit: &str) -> Option<u16> {
         Some(label) => (first.parse().ok()?, label),
         None => (1, first),
     };
-    (size > 0 && parts.next().is_none() && matches!(label, "kpl" | "ps" | "pkt" | "rs" | "prk"))
-        .then_some(size)
+    (size > 0
+        && parts.next().is_none()
+        && matches!(label, "kpl" | "ps" | "pkt" | "rs" | "prk" | "tlk"))
+    .then_some(size)
 }
 
 fn personal(offer: &PersonalOffer, index: usize, ean: &str, at: Timestamp) -> Option<Discount> {
@@ -169,7 +175,7 @@ pub(crate) struct Pricing<'a> {
 }
 
 impl Pricing<'_> {
-    fn product(&self, p: SearchProduct) -> ProductView {
+    pub(crate) fn product(&self, p: SearchProduct) -> ProductView {
         let eligible = p.is_packaged_at(self.store)
             && !p.ean.is_empty()
             && p.ean.bytes().all(|b| b.is_ascii_digit());
@@ -342,7 +348,7 @@ mod tests {
 
     #[test]
     fn personal_units_and_limits() {
-        for unit in ["ps", "rs", "prk", "pkt", "kpl"] {
+        for unit in ["ps", "rs", "prk", "tlk", "pkt", "kpl"] {
             let mut raw = offer();
             raw["pricing"] = json!({"unit":{"fi":unit},"price":1.25});
             let view = quote(raw, 2);

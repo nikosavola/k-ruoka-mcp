@@ -165,6 +165,7 @@ Etäasiakkaiden asetukset löytyvät [englanninkielisestä Streamable HTTP -ohje
 | `update_cart_item(store_id?, item_id, quantity, unit?)` | Asettaa korissa jo olevan tuotteen määrän. 0 poistaa sen. |
 | `remove_from_cart(store_id?, item_id)` | Poistaa tuotteen. |
 | `clear_cart(store_id?)` | Tyhjentää korin. Tätä ei voi perua. |
+| `get_store_offers(store_id?, category?, offset?, min_percent?, delivery_at?)` | Näyttää ajankohtaisia verkkokaupan tarjouksia ja tuoteryhmien tunnisteet. Valitse ryhmä tunnisteella. Haku järjestää enintään 12 tarjousta kerrallaan alennusprosentin mukaan ja näyttää yhden esimerkkituotteen kustakin tarjouksesta. Seuraavan sivun alku on nextOffset. Kenttä unresolvedGroups kertoo puuttuvien tuoteryhmätietojen määrän. Hinta on koko erän hinta sentteinä. Hae OmaPlussa-edut erikseen työkalulla get_personal_offers. |
 | `get_personal_offers(store_id?)` | Listaa OmaPlussa-etusi. |
 | `list_shopping_lists(store_id?)` | Näyttää tallennettujen ostoslistojen nimet, tunnisteet (`listId`) ja tuoterivien määrät. |
 | `get_shopping_list(list_id, store_id?)` | Näyttää ostoslistan sisällön muuttamatta listaa tai ostoskoria. |

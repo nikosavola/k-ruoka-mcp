@@ -164,6 +164,7 @@ För fjärrklienter, se [Streamable HTTP i den engelska guiden](README.md#remote
 | `update_cart_item(store_id?, item_id, quantity, unit?)` | Sätter antalet för en vara som redan ligger i korgen. 0 tar bort den. |
 | `remove_from_cart(store_id?, item_id)` | Tar bort en vara. |
 | `clear_cart(store_id?)` | Tömmer korgen. Det går inte att ångra. |
+| `get_store_offers(store_id?, category?, offset?, min_percent?, delivery_at?)` | Visar utvalda erbjudanden på nätet och kategoriernas koder. Välj en kategori med dess kod. Varje sida visar upp till 12 erbjudanden i ordning efter rabattprocent och en exempelprodukt per erbjudande. Fortsätt med nextOffset. Fältet unresolvedGroups anger hur många grupper som saknar uppgifter. Priset gäller hela paketet i cent. Hämta personliga erbjudanden med get_personal_offers. |
 | `get_personal_offers(store_id?)` | Visar dina OmaPlussa-förmåner. |
 | `list_shopping_lists(store_id?)` | Visar sparade inköpslistor med `listId` och antal rader. |
 | `get_shopping_list(list_id, store_id?)` | Visar en inköpslista utan att ändra listan eller varukorgen. |

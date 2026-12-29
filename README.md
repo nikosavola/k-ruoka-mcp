@@ -184,6 +184,7 @@ open validation questions, see [issue #51](https://github.com/nikosavola/k-ruoka
 | `update_cart_item(store_id?, item_id, quantity, unit?)` | Sets the quantity of an item already in the cart. 0 removes it. |
 | `remove_from_cart(store_id?, item_id)` | Removes an item. |
 | `clear_cart(store_id?)` | Empties the cart. You can't undo this. |
+| `get_store_offers(store_id?, category?, offset?, min_percent?, delivery_at?)` | Browse featured online deals and get category slugs. Pass a slug to browse that category. Each page ranks up to 12 promotions by percent saved and shows one eligible product per deal. Follow nextOffset for more. Check unresolvedGroups for missing details. Prices in cents cover the full bundle. Use get_personal_offers for OmaPlussa. |
 | `get_personal_offers(store_id?)` | Lists your OmaPlussa offers. |
 | `list_shopping_lists(store_id?)` | Lists saved shopping lists (ostoslistat) with each `listId` and item count. |
 | `get_shopping_list(list_id, store_id?)` | Reads a saved list without changing it or your cart. |
