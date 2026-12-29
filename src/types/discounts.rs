@@ -28,6 +28,9 @@ pub struct Discount {
     pub valid_until: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remaining_redemptions: Option<u32>,
+    /// Campaign cap in items. The account may have used part of it already.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_items: Option<u32>,
     /// Alternatives sharing this index draw on one allowance in this response.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub personal_offer_index: Option<usize>,
@@ -92,7 +95,8 @@ fn campaign(raw: &serde_json::Value, batch: bool, at: Timestamp) -> Option<Disco
         price_cents: cents(offer.price)?,
         bundle_size,
         valid_until: offer.end_date,
-        remaining_redemptions: offer.max_items.map(|n| n / u32::from(bundle_size)),
+        remaining_redemptions: None,
+        max_items: offer.max_items,
         personal_offer_index: None,
     })
 }
@@ -138,6 +142,7 @@ fn personal(offer: &PersonalOffer, index: usize, ean: &str, at: Timestamp) -> Op
         price_cents: cents(pricing.price?)?,
         valid_until: until.clone(),
         remaining_redemptions: offer.remaining_quantity,
+        max_items: None,
         personal_offer_index: Some(index),
     })
 }
@@ -149,7 +154,8 @@ fn cheapest(deals: &[Discount], normal: u32, quantity: u16) -> Option<Estimate> 
         .enumerate()
         .filter_map(|(index, deal)| {
             let bundles = u32::from(quantity / deal.bundle_size)
-                .min(deal.remaining_redemptions.unwrap_or(u32::MAX));
+                .min(deal.remaining_redemptions.unwrap_or(u32::MAX))
+                .min(deal.max_items.unwrap_or(u32::MAX) / u32::from(deal.bundle_size));
             if bundles == 0 {
                 return None;
             }
@@ -344,6 +350,17 @@ mod tests {
             assert_eq!(best.total_cents, total, "{n}");
             assert_eq!(best.savings_cents, 239 * u64::from(n) - total);
         }
+    }
+
+    #[test]
+    fn campaign_cap_limits_complete_bundles_without_claiming_remaining_uses() {
+        let mut raw = product();
+        raw["mobilescan"]["pricing"]["batch"]["maxItems"] = json!(3);
+        raw["mobilescan"]["pricing"]["discount"] = json!(null);
+        let deals = evaluate(raw);
+        assert_eq!(deals[0].max_items, Some(3));
+        assert_eq!(deals[0].remaining_redemptions, None);
+        assert_eq!(cheapest(&deals, 239, 4).unwrap().total_cents, 878);
     }
 
     #[test]

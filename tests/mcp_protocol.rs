@@ -2011,7 +2011,8 @@ async fn featured_offers_rank_verified_online_bundles() -> anyhow::Result<()> {
     assert_eq!(first["ean"], OFFER_COFFEE_B);
     assert_eq!(first["discount"]["source"], "plussa");
     assert_eq!(first["discount"]["bundleSize"], 2);
-    assert_eq!(first["discount"]["remainingRedemptions"], 2);
+    assert_eq!(first["discount"]["maxItems"], 4);
+    assert!(first["discount"].get("remainingRedemptions").is_none());
     assert_eq!(first["regularBundleCents"], 1000);
     assert_eq!(first["savingsCents"], 400);
     assert_eq!(first["percentOff"], 40);
