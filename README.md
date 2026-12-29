@@ -143,8 +143,8 @@ Chrome starts only on the first tool call, so the server costs nothing until you
 |---|---|
 | `search_stores(query, limit?)` | Finds a store and its `store_id`. |
 | `set_default_store(store_id)` | Saves the store to use when a call leaves out `store_id`. It is kept across restarts. |
-| `search_products(store_id?, query, limit?)` | Finds products and their EANs. Search in Finnish. |
-| `search_products_batch(queries, store_id?, use_history?)` | Search up to eight Finnish queries. With `use_history=true`, count matching available EANs in up to five delivered orders for the store among the latest twelve orders. Retry only the queries listed in `unfinished_queries`. |
+| `search_products(store_id?, query, limit?, offers_only?, quantity?, include_personal_offers?, delivery_at?)` | Finds products and their EANs. Search in Finnish. |
+| `search_products_batch(queries, store_id?, use_history?, include_personal_offers?, delivery_at?)` | Search up to eight Finnish queries. With `use_history=true`, count matching available EANs in up to five delivered orders for the store among the latest twelve orders. Retry only the queries listed in `unfinished_queries`. |
 | `get_cart(store_id?)` | Reads the cart, with each item's `itemId`. |
 | `add_to_cart(store_id?, ean, quantity?, unit?, local_store_id?, allow_substitutes?)` | Sets the quantity of a product by EAN. The default is 1 `kpl`. |
 | `add_to_cart_batch(items, store_id?)` | Ensure minimum totals for up to six distinct EANs in the signed-in cart. Each item takes `ean` and an integer `quantity` in pieces. The server checks availability and rejects store-local and weight-priced products before writing. New items have substitutions disabled. Check `unverified_eans` and `stopped_reason` for partial changes. |
@@ -158,6 +158,10 @@ Chrome starts only on the first tool call, so the server costs nothing until you
 | `get_order(order_id?)` | Shows one past order with its items, or the newest one. |
 | `auth_status(store_id?)` | Tells whether the saved session is still signed in. |
 | `start_login(port?)`, `login_status()`, `cancel_login()` | Sign in through the assistant. |
+
+Both searches keep the regular price. Set `include_personal_offers=true` to match OmaPlussa by EAN. A signed-out account can return an empty list. Set `delivery_at` to a future RFC3339 timestamp with an offset to check advertised validity. Prices are estimates. Plussa requires membership.
+
+For example, search for `kahvi` with `offers_only=true` and `limit=50`. Only the first `scannedHits` products were checked. Add `quantity=2` to keep offers that save money on exactly two packs. `bestDeal.totalCents` includes regular-priced leftovers and assumes one pack in batch searches. Compare each EAN separately. Products with the same `personalOfferIndex` share a limit within a response.
 
 A cart belongs to a store, so the cart tools need a `store_id`. For example, `N137` is
 K-Citymarket Helsinki Ruoholahti. A typical session finds a store with `search_stores`,

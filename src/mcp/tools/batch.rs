@@ -5,14 +5,20 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::time::{Instant, timeout_at};
 
-use super::{CartServer, ToolFailure, to_tool_failure};
+use super::{CartServer, ToolFailure, delivery_time, to_tool_failure};
+use crate::types::discounts::Pricing;
 use crate::types::{AmountInfo, Basket, BasketEvent, DEFAULT_UNIT, NewItem, ProductSearchView};
+use jiff::Timestamp;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct Searches {
     pub store_id: Option<String>,
     pub queries: Vec<String>,
     pub use_history: Option<bool>,
+    /// Include private `OmaPlussa` offers for the signed-in account.
+    pub include_personal_offers: Option<bool>,
+    /// Future RFC3339 delivery time with offset. Defaults to now.
+    pub delivery_at: Option<String>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -48,6 +54,7 @@ pub struct Outcome {
 impl CartServer {
     pub(super) async fn batch_search(&self, args: Searches) -> Result<Matches, ToolFailure> {
         let store = self.resolve_store(args.store_id)?;
+        let at = delivery_time(args.delivery_at.as_deref())?;
         if !(1..=8).contains(&args.queries.len())
             || args.queries.iter().any(|q| q.trim().is_empty())
         {
@@ -67,10 +74,7 @@ impl CartServer {
             }
             match timeout_at(deadline, catalog.search_products(&store, query, Some(5))).await {
                 Ok(Ok(found)) => {
-                    results.insert(
-                        query.to_owned(),
-                        ProductSearchView::for_store(found, &store),
-                    );
+                    results.insert(query.to_owned(), found);
                 }
                 Ok(Err(err)) if results.is_empty() => return Err(to_tool_failure(err)),
                 _ => {
@@ -84,6 +88,27 @@ impl CartServer {
                 }
             }
         }
+        let (personal, unavailable) = self
+            .lookup_personal(
+                &store,
+                args.include_personal_offers.unwrap_or(false),
+                deadline,
+            )
+            .await;
+        let pricing = Pricing {
+            store: &store,
+            at: at.unwrap_or_else(Timestamp::now),
+            personal: &personal,
+            quantity: 1,
+        };
+        let results = results
+            .into_iter()
+            .map(|(query, found)| {
+                let mut view = pricing.search(found);
+                view.personal_offers_unavailable = unavailable;
+                (query, view)
+            })
+            .collect();
         let mut matches = Matches {
             results,
             unfinished_queries,

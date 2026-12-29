@@ -155,8 +155,8 @@ ennen kuin käytät sitä.
 |---|---|
 | `search_stores(query, limit?)` | Etsii kaupan ja sen `store_id`-tunnuksen. |
 | `set_default_store(store_id)` | Tallentaa kaupan, jota käytetään, kun kutsusta puuttuu `store_id`. Valinta säilyy, vaikka palvelin käynnistetään uudelleen. |
-| `search_products(store_id?, query, limit?)` | Etsii tuotteita ja niiden EAN-koodeja. Hae suomeksi. |
-| `search_products_batch(queries, store_id?, use_history?)` | Hakee enintään kahdeksalla hakusanalla. Valinnalla `use_history=true` laskee, monessako kaupan toimitetussa tilauksessa kukin saatavilla oleva tuote esiintyi. Haku kattaa enintään viisi tilausta tilin 12 viimeisimmästä tilauksesta. Yritä uudelleen vain hakuja, jotka on lueteltu kentässä `unfinished_queries`. |
+| `search_products(store_id?, query, limit?, offers_only?, quantity?, include_personal_offers?, delivery_at?)` | Etsii tuotteita ja niiden EAN-koodeja. Hae suomeksi. |
+| `search_products_batch(queries, store_id?, use_history?, include_personal_offers?, delivery_at?)` | Hakee enintään kahdeksalla hakusanalla. Valinnalla `use_history=true` laskee, monessako kaupan toimitetussa tilauksessa kukin saatavilla oleva tuote esiintyi. Haku kattaa enintään viisi tilausta tilin 12 viimeisimmästä tilauksesta. Yritä uudelleen vain hakuja, jotka on lueteltu kentässä `unfinished_queries`. |
 | `get_cart(store_id?)` | Lukee korin ja kunkin tuotteen `itemId`-tunnuksen. |
 | `add_to_cart(store_id?, ean, quantity?, unit?, local_store_id?, allow_substitutes?)` | Asettaa tuotteen määrän EAN-koodilla. Oletus on 1 `kpl`. |
 | `add_to_cart_batch(items, store_id?)` | Täydentää kirjautuneen käyttäjän ostoskoria enintään kuudella tuotteella. Anna kullekin `ean` ja haluttu vähimmäiskappalemäärä `quantity`. Tarkista `unverified_eans` ja `stopped_reason`. Palvelin tarkistaa saatavuuden ja hyväksyy vain kappaleittain myytäviä tuotteita, jotka eivät ole kauppakohtaisia. Uusille tuotteille ei sallita korvaavia tuotteita. |
@@ -170,6 +170,10 @@ ennen kuin käytät sitä.
 | `get_order(order_id?)` | Näyttää yhden aiemman tilauksen tuotteineen tai uusimman tilauksen. |
 | `auth_status(store_id?)` | Kertoo, onko tallennettu istunto yhä kirjautunut. |
 | `start_login(port?)`, `login_status()`, `cancel_login()` | Kirjautuminen avustajan kautta. |
+
+Molemmat haut näyttävät normaalihinnan. Valinta `include_personal_offers=true` yhdistää OmaPlussa-edut tuotteisiin EAN-koodin perusteella. Ilman kirjautumista lista voi olla tyhjä. Anna tuleva toimitusaika kentässä `delivery_at` RFC3339-muodossa aikavyöhykkeineen. Hinnat ovat arvioita. Plussa-hinta edellyttää jäsenyyttä.
+
+Hae esimerkiksi sanalla `kahvi` ja valinnoilla `offers_only=true` ja `limit=50`. Kenttä `scannedHits` kertoo tarkistettujen tuotteiden määrän. Valinnalla `quantity=2` näet tarjoukset, joilla säästät ostaessasi tasan kaksi pakettia. Kokonaishinta `bestDeal.totalCents` sisältää myös normaalihintaiset pakkaukset. Usean hakusanan haussa oletuksena on yksi pakkaus. Vertaa tuotteita erikseen. Saman vastauksen tuotteilla, joiden `personalOfferIndex` on sama, on yhteinen käyttöraja.
 
 Kori kuuluu kauppaan, joten korityökalut tarvitsevat `store_id`-tunnuksen. Esimerkiksi
 `N137` on K-Citymarket Helsinki Ruoholahti. Tavallisesti avustaja etsii kaupan

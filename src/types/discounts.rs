@@ -220,18 +220,6 @@ impl Pricing<'_> {
     }
 }
 
-impl ProductSearchView {
-    pub(crate) fn for_store(found: ProductSearchResponse, store: &str) -> Self {
-        Pricing {
-            store,
-            at: Timestamp::now(),
-            personal: &[],
-            quantity: 1,
-        }
-        .search(found)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
