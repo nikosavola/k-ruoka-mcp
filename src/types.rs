@@ -401,6 +401,9 @@ pub struct UnitPrice {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProductSearchView {
+    pub scanned_hits: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub personal_offers_unavailable: Option<bool>,
     /// How many the catalogue holds in total, which is usually far more than `results`.
     pub total_hits: u64,
     pub results: Vec<ProductView>,
@@ -409,6 +412,8 @@ pub struct ProductSearchView {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProductView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub best_deal: Option<discounts::Estimate>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub discounts: Vec<discounts::Discount>,
     /// Pass this as `ean` to `add_to_cart`.
@@ -432,6 +437,8 @@ pub struct ProductView {
 impl From<ProductSearchResponse> for ProductSearchView {
     fn from(r: ProductSearchResponse) -> Self {
         Self {
+            scanned_hits: r.result.len(),
+            personal_offers_unavailable: None,
             total_hits: r.total_hits,
             results: r.result.into_iter().map(|h| h.product.into()).collect(),
         }
@@ -446,6 +453,7 @@ impl From<SearchProduct> for ProductView {
             .and_then(|m| m.pricing.as_ref())
             .and_then(|p| p.normal.as_ref());
         Self {
+            best_deal: None,
             discounts: vec![],
             ean: p.ean,
             name: p.localized_name.best(),
