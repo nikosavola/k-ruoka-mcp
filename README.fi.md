@@ -16,7 +16,8 @@
 
 MCP-palvelin, jonka avulla tekoälyavustaja hoitaa oman
 [K-Ruoka](https://www.k-ruoka.fi)-tilisi ostoskoria. Se voi hakea tuotteita, lukea korin,
-lisätä ja poistaa tuotteita, muuttaa määriä ja katsoa aiempia tilauksia.
+lisätä ja poistaa tuotteita, muuttaa määriä ja näyttää tallennetut ostoslistat sekä
+aiemmat tilaukset.
 
 Kassatoimintoa ei ole. Palvelin ei voi tehdä tilausta eikä käyttää rahaa.
 
@@ -157,12 +158,16 @@ Etäasiakkaiden asetukset löytyvät [englanninkielisestä Streamable HTTP -ohje
 | `search_stores(query, limit?)` | Etsii kaupan ja sen `store_id`-tunnuksen. |
 | `set_default_store(store_id)` | Tallentaa kaupan, jota käytetään, kun kutsusta puuttuu `store_id`. Valinta säilyy, vaikka palvelin käynnistetään uudelleen. |
 | `search_products(store_id?, query, limit?)` | Etsii tuotteita ja niiden EAN-koodeja. Hae suomeksi. |
+| `search_products_batch(queries, store_id?, use_history?)` | Hakee enintään kahdeksalla hakusanalla. Valinnalla `use_history=true` laskee, monessako kaupan toimitetussa tilauksessa kukin saatavilla oleva tuote esiintyi. Haku kattaa enintään viisi tilausta tilin 12 viimeisimmästä tilauksesta. Yritä uudelleen vain hakuja, jotka on lueteltu kentässä `unfinished_queries`. |
 | `get_cart(store_id?)` | Lukee korin ja kunkin tuotteen `itemId`-tunnuksen. |
 | `add_to_cart(store_id?, ean, quantity?, unit?, local_store_id?, allow_substitutes?)` | Asettaa tuotteen määrän EAN-koodilla. Oletus on 1 `kpl`. |
+| `add_to_cart_batch(items, store_id?)` | Täydentää kirjautuneen käyttäjän ostoskoria enintään kuudella tuotteella. Anna kullekin `ean` ja haluttu vähimmäiskappalemäärä `quantity`. Tarkista `unverified_eans` ja `stopped_reason`. Palvelin tarkistaa saatavuuden ja hyväksyy vain kappaleittain myytäviä tuotteita, jotka eivät ole kauppakohtaisia. Uusille tuotteille ei sallita korvaavia tuotteita. |
 | `update_cart_item(store_id?, item_id, quantity, unit?)` | Asettaa korissa jo olevan tuotteen määrän. 0 poistaa sen. |
 | `remove_from_cart(store_id?, item_id)` | Poistaa tuotteen. |
 | `clear_cart(store_id?)` | Tyhjentää korin. Tätä ei voi perua. |
 | `get_personal_offers(store_id?)` | Listaa OmaPlussa-etusi. |
+| `list_shopping_lists(store_id?)` | Näyttää tallennettujen ostoslistojen nimet, tunnisteet (`listId`) ja tuoterivien määrät. |
+| `get_shopping_list(list_id, store_id?)` | Näyttää ostoslistan sisällön muuttamatta listaa tai ostoskoria. |
 | `list_orders(offset?, limit?)` | Listaa aiemmat verkkotilauksesi uusimmasta alkaen. |
 | `get_order(order_id?)` | Näyttää yhden aiemman tilauksen tuotteineen tai uusimman tilauksen. |
 | `auth_status(store_id?)` | Kertoo, onko tallennettu istunto yhä kirjautunut. |

@@ -16,7 +16,7 @@
 
 An MCP server that lets an AI assistant manage the shopping cart of your own
 [K-Ruoka](https://www.k-ruoka.fi) account. It can search products, read the cart, add and
-remove items, change quantities and look up past orders.
+remove items, change quantities, read saved shopping lists and look up past orders.
 
 It has no checkout. Nothing here can place an order or spend money.
 
@@ -177,12 +177,16 @@ open validation questions, see [issue #51](https://github.com/nikosavola/k-ruoka
 | `search_stores(query, limit?)` | Finds a store and its `store_id`. |
 | `set_default_store(store_id)` | Saves the store to use when a call leaves out `store_id`. It is kept across restarts. |
 | `search_products(store_id?, query, limit?)` | Finds products and their EANs. Search in Finnish. |
+| `search_products_batch(queries, store_id?, use_history?)` | Search up to eight Finnish queries. With `use_history=true`, count matching available EANs in up to five delivered orders for the store among the latest twelve orders. Retry only the queries listed in `unfinished_queries`. |
 | `get_cart(store_id?)` | Reads the cart, with each item's `itemId`. |
 | `add_to_cart(store_id?, ean, quantity?, unit?, local_store_id?, allow_substitutes?)` | Sets the quantity of a product by EAN. The default is 1 `kpl`. |
+| `add_to_cart_batch(items, store_id?)` | Ensure minimum totals for up to six distinct EANs in the signed-in cart. Each item takes `ean` and an integer `quantity` in pieces. The server checks availability and rejects store-local and weight-priced products before writing. New items have substitutions disabled. Check `unverified_eans` and `stopped_reason` for partial changes. |
 | `update_cart_item(store_id?, item_id, quantity, unit?)` | Sets the quantity of an item already in the cart. 0 removes it. |
 | `remove_from_cart(store_id?, item_id)` | Removes an item. |
 | `clear_cart(store_id?)` | Empties the cart. You can't undo this. |
 | `get_personal_offers(store_id?)` | Lists your OmaPlussa offers. |
+| `list_shopping_lists(store_id?)` | Lists saved shopping lists (ostoslistat) with each `listId` and item count. |
+| `get_shopping_list(list_id, store_id?)` | Reads a saved list without changing it or your cart. |
 | `list_orders(offset?, limit?)` | Lists your past web orders, newest first. |
 | `get_order(order_id?)` | Shows one past order with its items, or the newest one. |
 | `auth_status(store_id?)` | Tells whether the saved session is still signed in. |

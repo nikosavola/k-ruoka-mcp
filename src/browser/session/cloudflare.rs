@@ -102,17 +102,21 @@ pub(super) async fn navigate_and_clear(
         // Ask for the origin as well as the text: readiness is "we are on
         // k-ruoka.fi and nothing is blocking us", not "the SPA has finished
         // hydrating". The same-origin `fetch` only needs the document's origin.
-        let probe = match evaluate(
+        let result = match evaluate(
             page,
             "({ origin: location.origin, text: document.body ? document.body.innerText : null })",
         )
         .await
         {
-            Ok(v) => v,
+            Ok(v) => Some(v),
             // Swallowing this polled a dead browser for the full 45s, then blamed Cloudflare.
             Err(e @ ApiError::BrowserGone { .. }) => return Err(e),
-            Err(_) => serde_json::Value::Null,
+            Err(_) => None,
         };
+        let probe = result
+            .as_ref()
+            .and_then(|v| v.value())
+            .unwrap_or(&serde_json::Value::Null);
         let origin = probe["origin"].as_str().unwrap_or_default();
         let text = probe["text"].as_str();
 

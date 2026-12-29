@@ -89,10 +89,11 @@ pub struct LocalizedName {
 impl LocalizedName {
     #[must_use]
     pub fn best(&self) -> String {
-        self.finnish
-            .clone()
-            .or_else(|| self.english.clone())
-            .or_else(|| self.swedish.clone())
+        [&self.finnish, &self.english, &self.swedish]
+            .into_iter()
+            .flatten()
+            .find(|name| !name.trim().is_empty())
+            .cloned()
             .unwrap_or_default()
     }
 }
@@ -299,6 +300,7 @@ pub struct ProductHit {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchProduct {
+    pub store: Option<SearchStore>,
     #[serde(default)]
     pub ean: String,
     #[serde(default)]
@@ -314,6 +316,38 @@ pub struct SearchProduct {
     /// that it has to be optional.
     #[serde(default)]
     pub mobilescan: Option<MobileScan>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchStore {
+    pub id: Option<String>,
+    pub is_local: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SoldBy {
+    pub kind: Option<String>,
+}
+
+impl SearchProduct {
+    pub(crate) fn is_packaged_at(&self, store: &str) -> bool {
+        self.is_available
+            && self
+                .store
+                .as_ref()
+                .is_some_and(|s| s.id.as_deref() == Some(store) && s.is_local == Some(false))
+            && self
+                .mobilescan
+                .as_ref()
+                .and_then(|scan| scan.pricing.as_ref())
+                .and_then(|pricing| pricing.normal.as_ref())
+                .is_some_and(|price| {
+                    price.unit.as_deref() == Some(DEFAULT_UNIT)
+                        && !price.is_approximate
+                        && price.sold_by.as_ref().and_then(|by| by.kind.as_deref()) == Some("piece")
+                })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -337,6 +371,7 @@ pub struct MobileScanPricing {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NormalPrice {
+    pub sold_by: Option<SoldBy>,
     #[serde(default)]
     pub price: Option<f64>,
     #[serde(default)]
@@ -648,6 +683,128 @@ impl From<PersonalOfferProduct> for PersonalOfferProductView {
     }
 }
 
+// --- Shopping lists -------------------------------------------------------------------
+
+/// `GET /kr-api/shopping-lists` returns items inline. Omit share keys and permissions.
+#[derive(Debug, Deserialize)]
+pub struct ShoppingList {
+    pub id: String,
+    pub name: String,
+    // An unfamiliar item on one list must not prevent reading another list.
+    pub items: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ShoppingListItemName {
+    Localized(LocalizedName),
+    Plain(String),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShoppingListItem {
+    name: Option<ShoppingListItemName>,
+    // Only localised product names were seen live. Accept plain text defensively.
+    text: Option<String>,
+    ean: Option<String>,
+    amount_info: Option<AmountInfo>,
+    is_collected: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ShoppingListsView {
+    pub lists: Vec<ShoppingListSummaryView>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ShoppingListSummaryView {
+    /// Pass as `list_id` to `get_shopping_list`.
+    pub list_id: String,
+    pub name: String,
+    pub item_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ShoppingListView {
+    pub list_id: String,
+    pub name: String,
+    pub items: Vec<ShoppingListItemView>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ShoppingListItemView {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ean: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_collected: Option<bool>,
+}
+
+impl From<&ShoppingList> for ShoppingListSummaryView {
+    fn from(list: &ShoppingList) -> Self {
+        Self {
+            list_id: list.id.clone(),
+            name: list.name.clone(),
+            item_count: list.items.len(),
+        }
+    }
+}
+
+impl TryFrom<ShoppingList> for ShoppingListView {
+    type Error = &'static str;
+
+    fn try_from(list: ShoppingList) -> Result<Self, Self::Error> {
+        Ok(Self {
+            list_id: list.id,
+            name: list.name,
+            items: list
+                .items
+                .into_iter()
+                .map(ShoppingListItemView::try_from)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+impl TryFrom<serde_json::Value> for ShoppingListItemView {
+    type Error = &'static str;
+
+    fn try_from(value: serde_json::Value) -> Result<Self, Self::Error> {
+        // A serde error can contain private values from the list.
+        let item: ShoppingListItem =
+            serde_json::from_value(value).map_err(|_| "Unexpected shopping list item.")?;
+        let name = match item.name {
+            Some(ShoppingListItemName::Localized(n)) => n.best(),
+            Some(ShoppingListItemName::Plain(s)) => s,
+            None => String::new(),
+        };
+        let name = if name.trim().is_empty() {
+            item.text.unwrap_or_default()
+        } else {
+            name
+        };
+        let ean = item.ean.filter(|s| !s.trim().is_empty());
+        if name.trim().is_empty() && ean.is_none() {
+            return Err("Unrecognized shopping list item.");
+        }
+        Ok(Self {
+            name,
+            ean,
+            amount: item.amount_info.as_ref().map(|a| a.amount),
+            unit: item.amount_info.map(|a| a.unit),
+            is_collected: item.is_collected,
+        })
+    }
+}
+
 // --- Order history --------------------------------------------------------------------
 
 /// `GET /kr-api/v2/shoppinghistory`, one page of the account's web orders, newest first.
@@ -889,6 +1046,105 @@ mod tests {
                        "plussaSavings": {"total": 0, "type": "POTENTIAL"}},
       "store": {"id": "N137", "name": "K-Citymarket Helsinki Ruoholahti"}
     }"#;
+
+    #[test]
+    fn plain_text_list_items_do_not_invent_a_quantity_or_barcode() {
+        for value in [
+            serde_json::json!({"name": "Bread"}),
+            serde_json::json!({"text": "Bread"}),
+            serde_json::json!({"name": {}, "text": "Bread", "ean": ""}),
+        ] {
+            let item = ShoppingListItemView::try_from(value).unwrap();
+            assert_eq!(
+                serde_json::to_value(item).unwrap(),
+                serde_json::json!({"name": "Bread"})
+            );
+        }
+    }
+
+    #[test]
+    fn unreadable_items_fail_instead_of_silently_shortening_the_list() {
+        for item in [
+            serde_json::json!({"unrecognised": "SENTINEL-ITEM"}),
+            serde_json::json!({"name": "Bread", "amountInfo": "SENTINEL-ITEM"}),
+        ] {
+            let list = ShoppingList {
+                id: "a".into(),
+                name: "Weekly".into(),
+                items: vec![serde_json::json!({"name": "Milk"}), item],
+            };
+            let err = ShoppingListView::try_from(list).unwrap_err();
+            assert!(!err.contains("SENTINEL-ITEM"));
+        }
+    }
+
+    #[test]
+    fn best_skips_blank_translations_in_language_order() {
+        for (finnish, english, swedish, expected) in [
+            (" Kahvi ", "Coffee", "Kaffe", " Kahvi "),
+            (" \t", "Coffee", "Kaffe", "Coffee"),
+            ("", " \n", "Kaffe", "Kaffe"),
+            ("", "\t", " ", ""),
+        ] {
+            let name = LocalizedName {
+                finnish: Some(finnish.into()),
+                english: Some(english.into()),
+                swedish: Some(swedish.into()),
+            };
+            assert_eq!(name.best(), expected);
+        }
+        assert_eq!(LocalizedName::default().best(), "");
+    }
+
+    #[test]
+    fn blank_translations_fall_through_in_existing_views() {
+        let name = serde_json::json!({"finnish": " ", "english": "Coffee", "swedish": "Kaffe"});
+        let mut basket: Basket = serde_json::from_str(LIVE).unwrap();
+        basket.items[0].name = serde_json::from_value(name.clone()).unwrap();
+        assert_eq!(CartView::from(basket).items[0].name, "Coffee");
+
+        let product: SearchProduct = serde_json::from_value(serde_json::json!({
+            "localizedName": name
+        }))
+        .unwrap();
+        assert_eq!(ProductView::from(product).name, "Coffee");
+
+        let offer: PersonalOffer = serde_json::from_value(serde_json::json!({
+            "localizedTitle": {"finnish": "", "swedish": "Erbjudande"},
+            "products": [{"product": {"localizedName": name}}]
+        }))
+        .unwrap();
+        let view = PersonalOfferView::from(offer);
+        assert_eq!(view.title, "Erbjudande");
+        assert_eq!(view.products[0].name, "Coffee");
+
+        for (localized, expected) in [
+            (name, "Coffee"),
+            (serde_json::json!({"finnish": " ", "english": ""}), "Plain"),
+        ] {
+            let item: OrderItem = serde_json::from_value(serde_json::json!({
+                "localizedName": localized, "name": "Plain"
+            }))
+            .unwrap();
+            assert_eq!(OrderItemView::from(item).name, expected);
+        }
+    }
+
+    #[test]
+    fn blank_finnish_name_does_not_break_the_list() {
+        let list = ShoppingList {
+            id: "a".into(),
+            name: "Weekly".into(),
+            items: vec![
+                serde_json::json!({"name": "Milk"}),
+                serde_json::json!({"name": {"finnish": "", "swedish": "Kaffe"}}),
+            ],
+        };
+        let view = ShoppingListView::try_from(list).unwrap();
+        assert_eq!(view.items.len(), 2);
+        assert_eq!(view.items[0].name, "Milk");
+        assert_eq!(view.items[1].name, "Kaffe");
+    }
 
     #[test]
     fn parses_a_live_basket_into_a_view() {

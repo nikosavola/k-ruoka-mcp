@@ -57,16 +57,20 @@ async fn advertises_itself_and_its_tools() -> anyhow::Result<()> {
         names,
         [
             "add_to_cart",
+            "add_to_cart_batch",
             "auth_status",
             "cancel_login",
             "clear_cart",
             "get_cart",
             "get_order",
             "get_personal_offers",
+            "get_shopping_list",
             "list_orders",
+            "list_shopping_lists",
             "login_status",
             "remove_from_cart",
             "search_products",
+            "search_products_batch",
             "search_stores",
             "set_default_store",
             "start_login",
@@ -114,6 +118,8 @@ async fn tool_schemas_mark_the_right_arguments_required() -> anyhow::Result<()> 
     // set_default_store always requires a store_id.
     assert_eq!(required(&schema_of("set_default_store")), ["store_id"]);
     assert_eq!(required(&schema_of("list_orders")), [] as [&str; 0]);
+    assert_eq!(required(&schema_of("list_shopping_lists")), [] as [&str; 0]);
+    assert_eq!(required(&schema_of("get_shopping_list")), ["list_id"]);
     // Omitting order_id means the newest order.
     assert_eq!(required(&schema_of("get_order")), [] as [&str; 0]);
 
@@ -346,6 +352,172 @@ async fn get_personal_offers_with_none_returns_an_empty_list() -> anyhow::Result
     .await
     .unwrap_or_else(|e| panic!("get_personal_offers failed: {e}"));
     assert_eq!(found["offers"], json!([]), "{found}");
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Shopping lists
+// ---------------------------------------------------------------------------
+
+fn saved_lists() -> MockApi {
+    MockApi::new().with_shopping_lists(vec![
+        json!({"id": "a", "name": "Weekend", "items": []}),
+        json!({"id": "b", "name": "Other", "items": [{"unrecognised": true}]}),
+        json!({
+            "id": "c", "name": "Weekend", "shareKey": "SENTINEL-SHARE",
+            "isSharedWithHousehold": true,
+            "items": [
+                {"id": "SENTINEL-ITEM", "type": "product", "ean": BANANA,
+                 "name": {"finnish": "Banaani", "english": "Banana"},
+                 "amountInfo": {"amount": 0.5, "unit": "kg"}, "isCollected": true,
+                 "productDetails": {"attributes": {"description": "SENTINEL-PRODUCT"}}},
+                {"name": {"swedish": "Kaffe"}, "isCollected": false}
+            ]
+        }),
+    ])
+}
+
+#[tokio::test]
+async fn list_shopping_lists_pages_until_empty_without_returning_items() -> anyhow::Result<()> {
+    let (client, api) = connect(saved_lists()).await?;
+    let result = call_tool(&client, "list_shopping_lists", json!({"store_id": "x&y"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        result,
+        json!({"lists": [
+            {"listId": "a", "name": "Weekend", "itemCount": 0},
+            {"listId": "b", "name": "Other", "itemCount": 1},
+            {"listId": "c", "name": "Weekend", "itemCount": 2}
+        ]})
+    );
+
+    let calls = api.calls();
+    assert_eq!(calls.len(), 3);
+    for (call, offset) in calls.iter().zip([0, 2, 3]) {
+        assert_eq!(call.method, "GET");
+        assert!(call.body.is_none());
+        assert_eq!(
+            call.path,
+            format!("/kr-api/shopping-lists?storeId=x%26y&offset={offset}")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn get_shopping_list_selects_by_id_and_stops_at_the_match() -> anyhow::Result<()> {
+    let (client, api) = connect(saved_lists()).await?;
+    call_tool(&client, "set_default_store", json!({"store_id": STORE}))
+        .await
+        .unwrap();
+    let result = call_tool(&client, "get_shopping_list", json!({"list_id": "c"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        result,
+        json!({"listId": "c", "name": "Weekend", "items": [
+            {"name": "Banaani", "ean": BANANA, "amount": 0.5, "unit": "kg", "isCollected": true},
+            {"name": "Kaffe", "isCollected": false}
+        ]})
+    );
+    let calls = api.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[1].path,
+        format!("/kr-api/shopping-lists?storeId={STORE}&offset=2")
+    );
+    assert!(calls.iter().all(|c| c.method == "GET" && c.body.is_none()));
+
+    let empty = call_tool(&client, "get_shopping_list", json!({"list_id": "a"}))
+        .await
+        .unwrap();
+    assert_eq!(empty["items"], json!([]));
+    assert_eq!(api.calls().len(), 3);
+    Ok(())
+}
+
+/// Check both the text and structured content a client sees.
+#[tokio::test]
+async fn shopping_list_tools_omit_sharing_and_product_metadata() -> anyhow::Result<()> {
+    use rmcp::model::CallToolRequestParams;
+
+    let (client, _) = connect(saved_lists()).await?;
+    for (tool, args) in [
+        ("list_shopping_lists", json!({"store_id": STORE})),
+        (
+            "get_shopping_list",
+            json!({"store_id": STORE, "list_id": "c"}),
+        ),
+    ] {
+        let params =
+            CallToolRequestParams::new(tool).with_arguments(args.as_object().unwrap().clone());
+        let result = client.call_tool(params).await?;
+        assert_ne!(result.is_error, Some(true), "{tool}: {result:?}");
+        let wire = serde_json::to_string(&result)?;
+        assert!(!wire.contains("SENTINEL-"), "{tool}: {wire}");
+        assert!(!wire.contains("isSharedWithHousehold"), "{tool}: {wire}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn shopping_list_ids_never_go_into_the_request() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    for (id, requests) in [("  ", 0), ("../basket/active", 1)] {
+        let args = json!({"list_id": id, "store_id": STORE});
+        match try_call_tool(&client, "get_shopping_list", args).await {
+            Err(Failure::ToolError(text)) => {
+                assert!(text.contains("list_shopping_lists"), "{text}");
+            }
+            other => panic!("expected a tool error, got {other:?}"),
+        }
+        assert_eq!(api.calls().len(), requests);
+    }
+    assert_eq!(
+        api.calls()[0].path,
+        format!("/kr-api/shopping-lists?storeId={STORE}&offset=0")
+    );
+    let empty = call_tool(&client, "list_shopping_lists", json!({"store_id": STORE}))
+        .await
+        .unwrap();
+    assert_eq!(empty, json!({"lists": []}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn duplicate_list_ids_stop_paging() -> anyhow::Result<()> {
+    let list = json!({"id": "a", "name": "Weekly", "items": []});
+    let other = json!({"id": "b", "name": "Weekend", "items": []});
+    let (client, api) =
+        connect(MockApi::new().with_shopping_lists(vec![list.clone(), other, list])).await?;
+    let err = call_tool(&client, "list_shopping_lists", json!({"store_id": STORE}))
+        .await
+        .unwrap_err();
+    assert!(err.contains("Retry"), "{err}");
+    assert_eq!(api.calls().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn shopping_list_errors_keep_private_values_out_of_messages() -> anyhow::Result<()> {
+    let args = json!({"store_id": STORE});
+    let bad = json!({"id": "a", "name": "Weekend", "items": "SENTINEL-BODY"});
+    for mock in [
+        MockApi::new().with_shopping_lists(vec![bad]),
+        MockApi::new().failing_with("SENTINEL-BODY"),
+    ] {
+        let (client, _) = connect(mock).await?;
+        let err = call_tool(&client, "list_shopping_lists", args.clone())
+            .await
+            .unwrap_err();
+        assert!(!err.contains("SENTINEL-BODY"), "{err}");
+    }
+    let (client, _) = connect(MockApi::new().failing_with("auth")).await?;
+    let err = call_tool(&client, "list_shopping_lists", args)
+        .await
+        .unwrap_err();
+    assert!(err.contains("login"), "{err}");
     Ok(())
 }
 
@@ -1211,7 +1383,15 @@ async fn tools_declare_their_read_only_and_destructive_hints() -> anyhow::Result
             .unwrap_or_else(|| panic!("no annotations on {name}"))
     };
 
-    for read_only in ["get_cart", "auth_status"] {
+    for tool in ["list_shopping_lists", "get_shopping_list"] {
+        assert_eq!(ann(tool).idempotent_hint, Some(true));
+    }
+    for read_only in [
+        "get_cart",
+        "auth_status",
+        "list_shopping_lists",
+        "get_shopping_list",
+    ] {
         assert_eq!(
             ann(read_only).read_only_hint,
             Some(true),
@@ -1489,5 +1669,249 @@ async fn missing_file_does_not_hide_the_no_default_error() -> anyhow::Result<()>
     assert!(api.calls().is_empty());
 
     std::fs::remove_dir_all(&dir).ok();
+    Ok(())
+}
+
+fn batch_args(lines: &[(&str, u16)]) -> serde_json::Value {
+    let items: Vec<_> = lines
+        .iter()
+        .map(|(ean, n)| json!({"ean": ean, "quantity": n}))
+        .collect();
+    json!({"store_id": STORE, "items": items})
+}
+
+#[tokio::test]
+async fn batch_search_counts_only_matching_delivered_orders() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let result = call_tool(
+        &client,
+        "search_products_batch",
+        json!({"store_id":STORE,"queries":["salaatti","banaani"," banaani "],"use_history":true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["results"].as_object().unwrap().len(), 2);
+    assert_eq!(result["delivered_orders_checked"], 1);
+    assert_eq!(result["purchases_by_ean"], json!({(SALAD):1}));
+    for secret in PII_SENTINELS {
+        assert!(!result.to_string().contains(secret));
+    }
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn unavailable_candidates_skip_order_history() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let result = call_tool(
+        &client,
+        "search_products_batch",
+        json!({"store_id": STORE, "queries": [OFFER_COFFEE_A], "use_history": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(api.calls().len(), 1);
+    assert_eq!(result["delivered_orders_checked"], 0);
+    assert_eq!(result["purchases_by_ean"], json!({}));
+    assert_eq!(result["history_unavailable"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_preserves_larger_amounts_and_replays_without_writes() -> anyhow::Result<()> {
+    let (client, api) = connect(
+        MockApi::new()
+            .signed_in_as("Test", "User", "test@example.org")
+            .with_item(BANANA, 4.0, "kpl"),
+    )
+    .await?;
+    let args = batch_args(&[(BANANA, 2), (SALAD, 1)]);
+    for expected_reads in [2, 1] {
+        let start = api.calls().len();
+        let result = call_tool(&client, "add_to_cart_batch", args.clone())
+            .await
+            .unwrap();
+        let reads = api.calls()[start..]
+            .iter()
+            .filter(|call| call.path.starts_with("/kr-api/basket/active"))
+            .count();
+        assert_eq!(reads, expected_reads);
+        assert_eq!(result["verified_eans"], json!([BANANA, SALAD]));
+        assert_eq!(result["unverified_eans"], json!([]));
+    }
+    assert_eq!(api.mutations().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_batch_cannot_make_partial_changes() -> anyhow::Result<()> {
+    let (client, api) =
+        connect(MockApi::new().signed_in_as("Test", "User", "test@example.org")).await?;
+    for (ean, n) in [(BANANA, 2), (SALAD, 0), ("bad", 1)] {
+        assert!(
+            call_tool(
+                &client,
+                "add_to_cart_batch",
+                batch_args(&[(BANANA, 1), (ean, n)])
+            )
+            .await
+            .is_err()
+        );
+    }
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_reports_silent_failures() -> anyhow::Result<()> {
+    let (client, api) = connect(
+        MockApi::new()
+            .signed_in_as("Test", "User", "test@example.org")
+            .deaf_to("ADD-ITEM"),
+    )
+    .await?;
+    let result = call_tool(
+        &client,
+        "add_to_cart_batch",
+        batch_args(&[(BANANA, 1), (SALAD, 1)]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["unverified_eans"], json!([BANANA, SALAD]));
+    assert!(result["stopped_reason"].is_string());
+    assert_eq!(api.mutations().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_uses_one_patch_and_removes_only_new_unknown_products() -> anyhow::Result<()> {
+    let (client, api) = connect(
+        MockApi::new()
+            .signed_in_as("Test", "User", "test@example.org")
+            .with_item(BANANA, 1.0, "kpl"),
+    )
+    .await?;
+    let result = call_tool(
+        &client,
+        "add_to_cart_batch",
+        batch_args(&[(BANANA, 3), (SALAD, 1), (PHANTOM, 1)]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["verified_eans"], json!([BANANA, SALAD]));
+    assert_eq!(result["unverified_eans"], json!([PHANTOM]));
+    let writes = api.mutations();
+    assert_eq!(writes.len(), 2);
+    let events = writes[0].body.as_ref().unwrap();
+    assert_eq!(events.as_array().unwrap().len(), 3);
+    assert_eq!(events[0]["type"], "SET-ITEM-AMOUNT");
+    assert_eq!(
+        writes[1].body.as_ref().unwrap(),
+        &json!([{"type":"REMOVE-ITEM","itemId":PHANTOM}])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_rejects_anonymous_and_incompatible_carts_before_writing() -> anyhow::Result<()> {
+    for mock in [
+        MockApi::new(),
+        MockApi::new()
+            .signed_in_as("Test", "User", "test@example.org")
+            .with_item(BANANA, 1.0, "kg"),
+    ] {
+        let (client, api) = connect(mock).await?;
+        assert!(
+            call_tool(
+                &client,
+                "add_to_cart_batch",
+                batch_args(&[(SALAD, 1), (BANANA, 2)])
+            )
+            .await
+            .is_err()
+        );
+        assert!(api.mutations().is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_preflights_every_new_product_before_writing() -> anyhow::Result<()> {
+    let (client, api) =
+        connect(MockApi::new().signed_in_as("Test", "User", "test@example.org")).await?;
+    for ean in [
+        LOOSE_MINCE,
+        LOCAL_BREAD,
+        OFFER_COFFEE_A,
+        OFFER_COFFEE_B,
+        "9999999999999",
+    ] {
+        let args = batch_args(&[(SALAD, 1), (ean, 1)]);
+        let err = call_tool(&client, "add_to_cart_batch", args)
+            .await
+            .unwrap_err();
+        assert!(err.contains(ean), "{err}");
+    }
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_batch_preserves_searches_before_assist_cancels() -> anyhow::Result<()> {
+    use std::time::Duration;
+    for (millis, completed) in [(2700, 8), (4500, 5)] {
+        let mut mock = MockApi::new();
+        mock.delay = Duration::from_millis(millis);
+        let (client, _) = connect(mock).await?;
+        let args = json!({
+            "store_id": STORE,
+            "queries": ["a", "b", "c", "d", "e", "f", "g", "h"],
+            "use_history": true
+        });
+        let result = tokio::time::timeout(
+            Duration::from_secs(30),
+            call_tool(&client, "search_products_batch", args),
+        )
+        .await?
+        .unwrap();
+        assert_eq!(result["results"].as_object().unwrap().len(), completed);
+        assert_eq!(
+            result["unfinished_queries"].as_array().unwrap().len(),
+            8 - completed
+        );
+        assert_eq!(result["history_unavailable"], true);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn lost_patch_response_still_reports_verified_lines() -> anyhow::Result<()> {
+    let mut mock = MockApi::new()
+        .signed_in_as("Test", "User", "test@example.org")
+        .with_item(BANANA, 1.0, "kpl")
+        .deaf_to("ADD-ITEM");
+    mock.lose_patch_response = true;
+    let (client, api) = connect(mock).await?;
+    let args = json!({"store_id": STORE, "items": [
+        {"ean": BANANA, "quantity": 2},
+        {"ean": SALAD, "quantity": 1}
+    ]});
+    let result = call_tool(&client, "add_to_cart_batch", args).await.unwrap();
+    assert_eq!(result["verified_eans"], json!([BANANA]));
+    assert_eq!(result["unverified_eans"], json!([SALAD]));
+    assert!(result["stopped_reason"].is_string());
+    assert_eq!(api.mutations().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_search_keeps_order_history_opt_in() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let args = json!({"store_id":STORE,"queries":["salaatti"," salaatti "]});
+    let result = call_tool(&client, "search_products_batch", args)
+        .await
+        .unwrap();
+    assert!(result["delivered_orders_checked"].is_null());
+    assert_eq!(api.calls().len(), 1);
     Ok(())
 }

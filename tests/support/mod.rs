@@ -110,10 +110,13 @@ struct State {
     /// move: success with nothing changed.
     deaf_to: Vec<&'static str>,
     no_orders: bool,
+    shopping_lists: Vec<Value>,
 }
 
 #[derive(Clone, Default)]
 pub struct MockApi {
+    pub delay: std::time::Duration,
+    pub lose_patch_response: bool,
     state: Arc<Mutex<State>>,
 }
 
@@ -152,6 +155,11 @@ impl MockApi {
     /// the *result* is indistinguishable from one that checks the status.
     pub fn deaf_to(self, event_type: &'static str) -> Self {
         self.state.lock().unwrap().deaf_to.push(event_type);
+        self
+    }
+
+    pub fn with_shopping_lists(self, lists: Vec<Value>) -> Self {
+        self.state.lock().unwrap().shopping_lists = lists;
         self
     }
 
@@ -333,8 +341,41 @@ fn mock_failure(kind: &str) -> ApiError {
     }
 }
 
+fn package_lookup(path: &str) -> Option<Value> {
+    let (query, _) = path
+        .strip_prefix("/kr-api/v2/product-search/")?
+        .split_once('?')?;
+    let ean = if query == "salaatti" { SALAD } else { query };
+    if !matches!(
+        ean,
+        BANANA | SALAD | PHANTOM | LOOSE_MINCE | LOCAL_BREAD | OFFER_COFFEE_A | OFFER_COFFEE_B
+    ) {
+        return None;
+    }
+    let kind = if ean == LOOSE_MINCE {
+        "weight"
+    } else {
+        "piece"
+    };
+    let store = if ean == OFFER_COFFEE_B { "N000" } else { STORE };
+    Some(json!({
+        "totalHits": 1,
+        "result": [{"product": {
+            "ean": ean,
+            "isAvailable": ean != OFFER_COFFEE_A,
+            "store": {"id": store, "isLocal": ean == LOCAL_BREAD},
+            "mobilescan": {"pricing": {"normal": {
+                "soldBy": {"kind": kind}, "unit": "kpl", "isApproximate": false
+            }}}
+        }}]
+    }))
+}
+
 /// Read-only endpoints whose answer depends on nothing but the request.
 fn canned_response(path: &str, body: Option<&Value>) -> Option<Value> {
+    if let Some(hit) = package_lookup(path) {
+        return Some(hit);
+    }
     // Search: shaped like the live responses, including the awkward bits the view
     // types have to cope with. Price lives under `mobilescan`, not at the top level,
     // and the second hit deliberately has neither a price nor a brand -- a real
@@ -441,6 +482,9 @@ impl KrApi for MockApi {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Value, ApiError> {
+        if !self.delay.is_zero() {
+            tokio::time::sleep(self.delay).await;
+        }
         let mut state = self.state.lock().unwrap();
         state.calls.push(Call {
             method: method.to_string(),
@@ -467,6 +511,19 @@ impl KrApi for MockApi {
             return Ok(response);
         }
 
+        if let Some(query) = path.strip_prefix("/kr-api/shopping-lists?storeId=") {
+            // Small synthetic pages exercise both a full page and a short final one.
+            let (_, offset) = query.split_once("&offset=").expect("missing offset");
+            let offset = offset.parse::<usize>().expect("numeric offset");
+            let page = state
+                .shopping_lists
+                .iter()
+                .skip(offset)
+                .take(2)
+                .collect::<Vec<_>>();
+            return Ok(json!(page));
+        }
+
         if let Some(rest) = path.strip_prefix("/kr-api/v2/shoppinghistory") {
             return shopping_history(rest, state.no_orders);
         }
@@ -475,6 +532,9 @@ impl KrApi for MockApi {
             && let Some(events) = body
         {
             apply_events(&mut state, events);
+            if self.lose_patch_response {
+                return Err(mock_failure("lost response"));
+            }
         }
         Ok(basket_json(&state))
     }

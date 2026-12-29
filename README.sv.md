@@ -17,7 +17,7 @@
 
 En MCP-server som låter en AI-assistent sköta varukorgen på ditt eget
 [K-Ruoka](https://www.k-ruoka.fi)-konto. Den kan söka varor, läsa korgen, lägga till och
-ta bort varor, ändra antal och visa tidigare beställningar.
+ta bort varor, ändra antal och visa sparade inköpslistor och tidigare beställningar.
 
 Den har ingen kassa. Ingenting här kan lägga en beställning eller spendera pengar.
 
@@ -157,12 +157,16 @@ För fjärrklienter, se [Streamable HTTP i den engelska guiden](README.md#remote
 | `search_stores(query, limit?)` | Hittar en butik och dess `store_id`. |
 | `set_default_store(store_id)` | Sparar butiken som används när ett anrop saknar `store_id`. Den finns kvar efter omstart. |
 | `search_products(store_id?, query, limit?)` | Hittar varor och deras EAN-koder. Sök på finska. |
+| `search_products_batch(queries, store_id?, use_history?)` | Söker med upp till åtta finska sökord. Med `use_history=true` visas hur ofta varorna ingick i upp till fem levererade beställningar från butiken bland kontots tolv senaste beställningar. Upprepa bara sökningarna i `unfinished_queries`. |
 | `get_cart(store_id?)` | Läser korgen, med varje varas `itemId`. |
 | `add_to_cart(store_id?, ean, quantity?, unit?, local_store_id?, allow_substitutes?)` | Sätter antalet för en vara via EAN. Standard är 1 `kpl`. |
+| `add_to_cart_batch(items, store_id?)` | Fyller på den inloggade kundens varukorg med upp till sex varor. Ange `ean` och önskat minsta antal `quantity` per vara. Kontrollera `unverified_eans` och `stopped_reason`. Servern kontrollerar tillgängligheten och godtar bara styckevaror som inte är butiksspecifika. Nya varor får inte ersättas. |
 | `update_cart_item(store_id?, item_id, quantity, unit?)` | Sätter antalet för en vara som redan ligger i korgen. 0 tar bort den. |
 | `remove_from_cart(store_id?, item_id)` | Tar bort en vara. |
 | `clear_cart(store_id?)` | Tömmer korgen. Det går inte att ångra. |
 | `get_personal_offers(store_id?)` | Visar dina OmaPlussa-förmåner. |
+| `list_shopping_lists(store_id?)` | Visar sparade inköpslistor med `listId` och antal rader. |
+| `get_shopping_list(list_id, store_id?)` | Visar en inköpslista utan att ändra listan eller varukorgen. |
 | `list_orders(offset?, limit?)` | Visar dina tidigare webbeställningar, nyaste först. |
 | `get_order(order_id?)` | Visar en tidigare beställning med varor, eller den senaste. |
 | `auth_status(store_id?)` | Visar om den sparade sessionen fortfarande är inloggad. |

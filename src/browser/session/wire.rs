@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use chromiumoxide::cdp::js_protocol::runtime::EvaluateParams;
-use chromiumoxide::{Page, error::CdpError};
+use chromiumoxide::{Page, error::CdpError, js::EvaluationResult};
 use serde::Deserialize;
 
 use super::ApiError;
@@ -39,6 +39,13 @@ pub(super) struct ApiErrorInner {
 /// JSON even when it is refusing. A 403 with a JSON body is the app; a 409 with a
 /// JSON body is the app; an HTML body is not.
 pub(super) fn classify(raw: RawResponse) -> Result<serde_json::Value, ApiError> {
+    // Product descriptions can contain challenge markers as plain text.
+    if (200..300).contains(&raw.status) && raw.cf_mitigated.is_none() {
+        return serde_json::from_str(&raw.body)
+            .context("K-Ruoka returned a success status with a body that is not JSON")
+            .map_err(ApiError::Other);
+    }
+
     let looks_html = raw
         .content_type
         .as_deref()
@@ -57,12 +64,7 @@ pub(super) fn classify(raw: RawResponse) -> Result<serde_json::Value, ApiError> 
     // worse, so that should surface as a plain API error instead.
     let cf_status = matches!(raw.status, 403 | 503);
 
-    // Gated on non-2xx deliberately. A successful basket response embeds a
-    // multi-KB `productDetails` blob per item -- marketing copy, category names --
-    // and a challenge marker appearing in that free text would otherwise turn a
-    // perfectly good 200 into a bogus block plus a pointless browser relaunch.
-    let success = (200..300).contains(&raw.status);
-    if raw.cf_mitigated.is_some() || (!success && (challenge_marker || (looks_html && cf_status))) {
+    if raw.cf_mitigated.is_some() || challenge_marker || (looks_html && cf_status) {
         let mitigated = raw
             .cf_mitigated
             .as_deref()
@@ -76,12 +78,6 @@ pub(super) fn classify(raw: RawResponse) -> Result<serde_json::Value, ApiError> 
     let message = serde_json::from_str::<ApiErrorBody>(&raw.body)
         .ok()
         .map(|b| b.error.message);
-
-    if (200..300).contains(&raw.status) {
-        return serde_json::from_str(&raw.body)
-            .context("K-Ruoka returned a success status with a body that is not JSON")
-            .map_err(ApiError::Other);
-    }
 
     // Both of these are "<something> - reload" messages with near-identical shape
     // and completely different meanings, so match on them before falling back to
@@ -160,18 +156,16 @@ pub(super) fn cdp_error_to_api_error(what: &str, e: CdpError) -> ApiError {
     }
 }
 
-pub(crate) async fn evaluate(page: &Page, expr: &str) -> Result<serde_json::Value, ApiError> {
+pub(crate) async fn evaluate(page: &Page, expr: &str) -> Result<EvaluationResult, ApiError> {
     let params = EvaluateParams::builder()
         .expression(expr)
         .await_promise(true)
         .return_by_value(true)
         .build()
         .map_err(|e| ApiError::Other(anyhow::anyhow!("building EvaluateParams: {e}")))?;
-    let result = page
-        .evaluate(params)
+    page.evaluate(params)
         .await
-        .map_err(|e| cdp_error_to_api_error("page evaluation", e))?;
-    Ok(result.value().cloned().unwrap_or(serde_json::Value::Null))
+        .map_err(|e| cdp_error_to_api_error("page evaluation", e))
 }
 
 #[cfg(test)]
@@ -194,6 +188,22 @@ mod tests {
     fn success_returns_parsed_body() {
         let v = classify(raw(200, r#"{"id":"abc"}"#, JSON, None)).unwrap();
         assert_eq!(v["id"], "abc");
+    }
+
+    #[test]
+    fn mitigation_header_takes_priority_over_success() {
+        assert!(matches!(
+            classify(raw(200, "{}", JSON, Some("challenge"))),
+            Err(ApiError::Cloudflare { .. })
+        ));
+    }
+
+    #[test]
+    fn malformed_success_is_a_decode_error() {
+        assert!(matches!(
+            classify(raw(200, "<html>", "text/html", None)),
+            Err(ApiError::Other(_))
+        ));
     }
 
     #[test]
