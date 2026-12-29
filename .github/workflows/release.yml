@@ -1,123 +1,32 @@
-# Release on a version bump: push to main, and if the version has changed to one that
-# was never tagged, cut the tag, build every wheel, publish to PyPI and crates.io, and
-# open a GitHub release. Nothing to remember at release time except bumping the version.
-#
-# The trigger is the branch push, NOT the tag. The tag is created *by* this workflow, so
-# a `tags:` trigger would fire a second, duplicate run.
-#
-# Publishing uses PyPI Trusted Publishing, so no API token is stored anywhere:
-# repository nikosavola/k-ruoka-mcp, workflow release.yml, environment pypi. The
-# publishing job therefore has to live in *this* file -- PyPI matches on the entrypoint
-# workflow's filename, so moving it into the reusable build workflow breaks the match.
-#
-# crates.io has the same mechanism and the same constraint: repository, workflow
-# release.yml, environment crates-io. Unlike PyPI it has no pending-publisher flow, so
-# the trusted publisher can only be registered after the crate's first, manual publish.
-#
-# Actions are pinned to commit SHAs with the tag in a comment: a tag is mutable, and
-# this workflow holds `id-token: write`.
 name: release
 
 on:
-  push:
-    branches: [main]
-  # Lets the path be rehearsed. Still gated on a version bump, so a dispatch on an
-  # already-released version stops after check_and_tag.
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  # Never two releases at once. PyPI versions are immutable, so a double publish is not
-  # something that can be undone.
-  group: release-${{ github.ref }}
+  group: release-refs/heads/main
   cancel-in-progress: false
 
 jobs:
-  check_and_tag:
-    name: Check for version bump and create tag
+  verify_tag:
+    name: Verify the original v0.2.0 release commit
     runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.get_version.outputs.tag }}
-      new_tag_created: ${{ steps.check_tag.outputs.new_tag }}
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          # Nothing here but the tag step needs a credentialed remote, and that step sets
-          # one up for itself.
+          ref: refs/tags/v0.2.0
           persist-credentials: false
-
-      - name: Get version
-        id: get_version
-        # Cargo.toml, not pyproject.toml: pyproject declares `dynamic = ["version"]` and
-        # maturin reads the crate version, so this is the only source of truth.
-        # `-m 1` matters -- dependencies carry `version =` too, and the package's is first.
-        run: |
-          VERSION=$(grep -m 1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')
-          if [ -z "$VERSION" ]; then
-            echo "::error::could not read a version out of Cargo.toml"
-            exit 1
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-
-      # Before the tag, because the tag is the point of no return: `cargo publish --locked`
-      # further down fails on a stale lock, and by then PyPI would already hold the
-      # version. Nothing else in this pipeline passes --locked, so a bump that edited
-      # Cargo.toml and not Cargo.lock -- v0.1.3 did exactly that -- gets no other warning.
-      - name: Check Cargo.lock is up to date
-        run: cargo metadata --locked --format-version 1 > /dev/null
-
-      - name: Check if tag exists and create if not
-        id: check_tag
-        # Step outputs reach the script through the environment instead of being
-        # interpolated into it, so nothing upstream can be parsed as shell.
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.get_version.outputs.tag }}
-          VERSION: ${{ steps.get_version.outputs.version }}
-        run: |
-          # Credentials first: persist-credentials is off, so an unauthenticated
-          # ls-remote against a private repo fails asking for a username, and the exit
-          # status alone cannot tell that apart from "no such tag".
-          git remote set-url origin \
-            "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}"
-
-          set +e
-          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null
-          lookup=$?
-          set -e
-          # --exit-code documents 2 for "no matching refs". Anything else is a real
-          # failure, and treating one as "tag absent" would tag and publish a release
-          # that may already exist.
-          case "$lookup" in
-            0)
-              echo "Tag $TAG already exists. No new release will be created."
-              echo "new_tag=false" >> "$GITHUB_OUTPUT"
-              exit 0
-              ;;
-            2) echo "Tag $TAG does not exist. Creating and pushing it." ;;
-            *)
-              echo "::error::could not read tags from origin (git ls-remote exit $lookup)"
-              exit 1
-              ;;
-          esac
-
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          # -f because a stale local tag of the same name can arrive with fetch-depth: 0
-          # while the remote has none. The remote is the authority, and it just said no.
-          git tag -fa "$TAG" -m "Release $VERSION"
-          git push origin "$TAG"
-          echo "new_tag=true" >> "$GITHUB_OUTPUT"
+      - run: |
+          test "$(git rev-parse HEAD)" = "c74477c3cab50fdd0f629b07a300fcba2084a118"
+          cargo metadata --locked --format-version 1 > /dev/null
 
   build:
     name: Build
-    needs: check_and_tag
-    if: needs.check_and_tag.outputs.new_tag_created == 'true'
+    needs: verify_tag
     permissions:
       contents: read
     uses: ./.github/workflows/build.yml
@@ -126,8 +35,7 @@ jobs:
   # reach PyPI.
   pypi_publish:
     name: Publish to PyPI
-    needs: [check_and_tag, build]
-    if: needs.check_and_tag.outputs.new_tag_created == 'true'
+    needs: [verify_tag, build]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -156,8 +64,7 @@ jobs:
   # here is a red run, which is the signal.
   crates_io_publish:
     name: Publish to crates.io
-    needs: [check_and_tag, build]
-    if: needs.check_and_tag.outputs.new_tag_created == 'true'
+    needs: [verify_tag, build]
     runs-on: ubuntu-latest
     environment:
       name: crates-io
@@ -172,6 +79,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: c74477c3cab50fdd0f629b07a300fcba2084a118
           persist-credentials: false
       - id: auth
         uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
@@ -183,8 +91,7 @@ jobs:
 
   github_release:
     name: Create GitHub Release
-    needs: [check_and_tag, pypi_publish]
-    if: needs.check_and_tag.outputs.new_tag_created == 'true'
+    needs: [verify_tag, pypi_publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -211,7 +118,7 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.check_and_tag.outputs.tag }}
+          TAG: v0.2.0
         run: |
           # Notes generated from the commits. Nothing in this repo drafts releases, so
           # there is no draft to adopt: the branch that looked for one picked "the most
@@ -220,4 +127,4 @@ jobs:
           #
           # The wheels are attached so the binaries are downloadable without PyPI, and
           # the standalone archives so `cargo binstall` and a plain download work at all.
-          gh release create "$TAG" --title "$TAG" --generate-notes dist/*
+          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes dist/*
