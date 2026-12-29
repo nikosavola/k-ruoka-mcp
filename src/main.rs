@@ -19,6 +19,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print the license notices for the HTTP router.
+    RouterNotices,
     /// Run the MCP server (stdio by default).
     Serve(ServeArgs),
     /// Open a visible browser and wait while you sign in to K-Plussa by hand.
@@ -60,6 +62,10 @@ struct ServeArgs {
 async fn main() -> Result<()> {
     let args = match Cli::parse().command {
         None => ServeArgs::parse(),
+        Some(Command::RouterNotices) => {
+            print!("{}", include_str!("matchit-notices.txt"));
+            return Ok(());
+        }
         Some(Command::Serve(args)) => args,
         Some(Command::Login { port, store_id }) => return login::run(port, &store_id).await,
     };
