@@ -138,12 +138,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      # checkout writes the repo into the workspace root, download-artifact writes only
-      # into dist/, and setup-uv only installs the tool -- disjoint enough that the smoke
-      # test below is the first step that actually needs all three.
+      # Checkout can clear its destination while the wheel is downloading.
       - parallel:
           - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             with:
+              path: source
               persist-credentials: false
           - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
             with:
@@ -153,4 +152,4 @@ jobs:
       - name: uvx the wheel and speak MCP to it
         shell: bash
         # `python`, not `python3`: the latter is not on PATH on the Windows images.
-        run: python .github/workflows/smoke_test.py
+        run: python source/.github/workflows/smoke_test.py
