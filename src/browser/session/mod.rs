@@ -36,8 +36,9 @@ pub(crate) use wire::evaluate;
 pub const SHOP_URL: &str = "https://www.k-ruoka.fi/kauppa";
 pub const SHOP_ORIGIN: &str = "https://www.k-ruoka.fi";
 
-/// How long a browser gets to exit after being asked, before it is killed.
+/// Shared budget for the CDP close request and process exit.
 const GRACEFUL_EXIT: Duration = Duration::from_secs(10);
+const FORCED_EXIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaunchMode {
@@ -226,31 +227,41 @@ struct Live {
     generation: u64,
 }
 
+async fn stop_browser<B>(
+    browser: &mut B,
+    close_and_wait: impl AsyncFnOnce(&mut B) -> bool,
+    kill: impl AsyncFnOnce(&mut B) -> bool,
+) -> bool {
+    tokio::time::timeout(GRACEFUL_EXIT, close_and_wait(browser))
+        .await
+        .unwrap_or(false)
+        || tokio::time::timeout(FORCED_EXIT, kill(browser))
+            .await
+            .unwrap_or(false)
+}
+
 impl Live {
-    /// Close the browser so Chrome flushes cookies into the profile.
-    ///
-    /// Dropping a `Live` instead kills Chrome in the background with no timing
-    /// guarantee, which loses the flush *and* can leave a stale `SingletonLock` for
-    /// the next launch against the same profile to trip over. Every *deliberate*
-    /// teardown path goes through here; a `Live` dropped because its task was
-    /// cancelled mid-launch still takes the ugly route, which is why the launch error
-    /// names a leftover Chrome as the likely cause rather than a corrupt profile.
-    async fn shutdown(mut self) {
-        // `close` is a CDP call, so a dead transport cannot answer it, and `wait` then
-        // blocks on a child nothing has asked to exit. That is exactly the state a
-        // BrowserGone relaunch starts from, so an unbounded wait here would hang the
-        // relaunch it is meant to enable. The timeout is far longer than a healthy Chrome
-        // needs to flush cookies and go.
-        let asked_to_exit = self.browser.close().await.is_ok();
-        let exited = asked_to_exit
-            && tokio::time::timeout(GRACEFUL_EXIT, self.browser.wait())
-                .await
-                .is_ok();
-        if !exited {
-            self.browser.kill().await;
-            self.browser.wait().await.ok();
-        }
+    /// Give Chrome time to flush cookies before forcing it to release the profile.
+    async fn shutdown(mut self) -> Result<(), ApiError> {
+        let exited = stop_browser(
+            &mut self.browser,
+            async |browser| {
+                browser.close().await.is_ok() && matches!(browser.wait().await, Ok(Some(_)))
+            },
+            async |browser| {
+                matches!(browser.try_wait(), Ok(Some(_)))
+                    || matches!(browser.kill().await, Some(Ok(())))
+                    || matches!(browser.try_wait(), Ok(Some(_)))
+            },
+        )
+        .await;
         self.handler.abort();
+        if !exited {
+            return Err(ApiError::Other(anyhow::anyhow!(
+                "Could not confirm Chrome exited"
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -374,7 +385,7 @@ impl Session {
                     // permitted retry on nothing. Matches the fresh-launch path below.
                     if let Err(e) = navigate_and_clear(&live.page, &self.shutting_down).await {
                         if let Some(dead) = guard.take() {
-                            dead.shutdown().await;
+                            dead.shutdown().await?;
                         }
                         return Err(e);
                     }
@@ -383,7 +394,8 @@ impl Session {
                 Err(_) => {
                     // Browser is gone; fall through and relaunch.
                     if let Some(dead) = guard.take() {
-                        dead.handler.abort();
+                        dead.shutdown().await?;
+                        self.refuse_if_unavailable()?;
                     }
                 }
             }
@@ -391,7 +403,7 @@ impl Session {
 
         let live = self.launch().await.map_err(ApiError::Other)?;
         if let Err(e) = navigate_and_clear(&live.page, &self.shutting_down).await {
-            live.shutdown().await;
+            live.shutdown().await?;
             return Err(e);
         }
         *guard = Some(live);
@@ -515,7 +527,7 @@ impl Session {
         // and making the next `serve` fail to launch.
         self.closed.store(true, Ordering::Relaxed);
         if let Some(live) = guard.take() {
-            live.shutdown().await;
+            live.shutdown().await?;
         }
         Ok(())
     }
@@ -531,11 +543,11 @@ impl Session {
         let _activity = self.begin_browser_activity().await;
         let mut guard = self.live.lock().await;
         self.refuse_if_unavailable()?;
-        // Set before the teardown so a concurrent tool call cannot relaunch into the gap.
-        self.login_in_progress.store(true, Ordering::Relaxed);
         if let Some(live) = guard.take() {
-            live.shutdown().await;
+            live.shutdown().await?;
+            self.refuse_if_unavailable()?;
         }
+        self.login_in_progress.store(true, Ordering::Relaxed);
         Ok(())
     }
 
@@ -566,7 +578,7 @@ impl Session {
             return Ok(false);
         }
         if let Some(live) = guard.take() {
-            live.shutdown().await;
+            live.shutdown().await?;
             *self.last_activity.lock().unwrap() = Instant::now();
             return Ok(true);
         }
@@ -610,14 +622,13 @@ impl Session {
         if !should_replace(guard.as_ref().map(|live| live.generation), blocked) {
             return Ok(());
         }
-        if let Some(mut dead) = guard.take() {
-            dead.browser.close().await.ok();
-            dead.browser.wait().await.ok();
-            dead.handler.abort();
+        if let Some(dead) = guard.take() {
+            dead.shutdown().await?;
+            self.refuse_if_unavailable()?;
         }
         let live = self.launch().await.map_err(ApiError::Other)?;
         if let Err(e) = navigate_and_clear(&live.page, &self.shutting_down).await {
-            live.shutdown().await;
+            live.shutdown().await?;
             return Err(e);
         }
         *guard = Some(live);
@@ -733,6 +744,43 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_shutdown_bounds_both_phases() {
+        let start = tokio::time::Instant::now();
+        let mut forced = false;
+        let exited = stop_browser(
+            &mut forced,
+            async |_| std::future::pending().await,
+            async |flag| {
+                *flag = true;
+                std::future::pending().await
+            },
+        )
+        .await;
+        assert!(forced);
+        assert!(!exited);
+        assert_eq!(start.elapsed(), GRACEFUL_EXIT + FORCED_EXIT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_failed_exits_need_forced_cleanup() {
+        for graceful in [true, false] {
+            let mut forced = false;
+            assert!(
+                stop_browser(
+                    &mut forced,
+                    async |_| graceful,
+                    async |flag| {
+                        *flag = true;
+                        true
+                    },
+                )
+                .await
+            );
+            assert_eq!(forced, !graceful);
+        }
+    }
 
     fn cf() -> ApiError {
         ApiError::Cloudflare {
