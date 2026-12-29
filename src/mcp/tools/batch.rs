@@ -115,6 +115,9 @@ impl CartServer {
             .filter(|p| p.is_available)
             .map(|p| p.ean.as_str())
             .collect();
+        if candidates.is_empty() {
+            return Ok((0, BTreeMap::new()));
+        }
         let history = self.history();
         let page = history.list(0, Some(12)).await?;
         let mut counts = BTreeMap::new();
@@ -199,7 +202,15 @@ impl CartServer {
                 "Sign in before adding a shopping batch.".into(),
             ));
         }
-        let mut stopped_reason = apply_batch(&cart, &initial, &args.items).await?;
+        let events = plan(&initial, &args.items)?;
+        if events.is_empty() {
+            return Ok(Outcome {
+                verified_eans: args.items.into_iter().map(|line| line.ean).collect(),
+                unverified_eans: vec![],
+                stopped_reason: None,
+            });
+        }
+        let mut stopped_reason = apply_batch(&cart, &initial, &args.items, &events).await?;
         let after = cart.active(&store).await.map_err(|_| {
             ToolFailure("Batch may be partially applied. Read get_cart before retrying.".into())
         })?;
@@ -245,12 +256,9 @@ async fn apply_batch(
     cart: &crate::browser::basket::Cart<'_>,
     initial: &Basket,
     lines: &[Line],
+    events: &[BasketEvent],
 ) -> Result<Option<String>, ToolFailure> {
-    let events = plan(initial, lines)?;
-    if events.is_empty() {
-        return Ok(None);
-    }
-    let updated = match cart.apply(&initial.id, &events).await {
+    let updated = match cart.apply(&initial.id, events).await {
         Ok(basket) => basket,
         // A lost response can still mean the server applied the whole batch.
         Err(err) => return Ok(Some(to_tool_failure(err).0)),
