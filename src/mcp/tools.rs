@@ -437,7 +437,7 @@ fn to_tool_failure(e: ApiError) -> ToolFailure {
 impl CartServer {
     #[tool(
         annotations(read_only_hint = true, idempotent_hint = true),
-        description = "Search 1 to 8 Finnish product queries in one store. Set use_history=true to count past purchases of these available EANs in up to five recent delivered orders. Counts are preferences only. Retry only unfinished_queries in smaller batches. Missing history is not a negative preference. Discounts are online bundle totals in euro cents. Plussa requires membership."
+        description = "Search 1 to 8 Finnish product queries in one store. Set use_history=true to count past purchases of these available EANs in up to five recent delivered orders. Counts are preferences only. Retry only unfinished_queries in smaller batches. Missing history is not a negative preference. Discounts are online bundle totals in euro cents. Plussa requires membership. Set include_personal_offers for OmaPlussa. bestDeal assumes one package per EAN. Shared personalOfferIndex means shared uses. Recheck larger quantities with search_products."
     )]
     async fn search_products_batch(
         &self,

@@ -1915,3 +1915,81 @@ async fn batch_search_keeps_order_history_opt_in() -> anyhow::Result<()> {
     assert_eq!(api.calls().len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn offers_only_respects_package_count_and_delivery_time() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let mut args = json!({"query":"kahvi","store_id":"N999","offers_only":true});
+    let view = call_tool(&client, "search_products", args.clone())
+        .await
+        .unwrap();
+    assert_eq!(view["totalHits"], 80);
+    assert_eq!(view["scannedHits"], 2);
+    assert_eq!(view["results"].as_array().unwrap().len(), 1);
+    let first = &view["results"][0];
+    assert_eq!(first["discounts"][0]["bundleSize"], 2);
+    assert!(first["bestDeal"].is_null());
+    args["quantity"] = json!(1);
+    let view = call_tool(&client, "search_products", args.clone())
+        .await
+        .unwrap();
+    assert_eq!(view["results"], json!([]));
+    assert_eq!(api.calls().len(), 2);
+    args["include_personal_offers"] = json!(true);
+    let view = call_tool(&client, "search_products", args.clone())
+        .await
+        .unwrap();
+    assert_eq!(view["results"][0]["bestDeal"]["source"], "omaPlussa");
+    assert_eq!(view["results"][0]["bestDeal"]["totalCents"], 300);
+    args["delivery_at"] = json!("2081-01-01T12:00:00+02:00");
+    args["quantity"] = json!(2);
+    let view = call_tool(&client, "search_products", args).await.unwrap();
+    assert_eq!(view["results"][0]["bestDeal"]["totalCents"], 800);
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn recipe_search_shares_one_account_lookup() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let view=call_tool(&client,"search_products_batch",json!({
+        "queries":["kahvi","suodatinkahvi","kahvi"],"store_id":"N999","include_personal_offers":true
+    })).await.unwrap();
+    assert_eq!(api.calls().len(), 3);
+    assert_eq!(api.calls()[2].path, "/kr-api/tos-offers");
+    for query in ["kahvi", "suodatinkahvi"] {
+        let row = &view["results"][query];
+        assert_eq!(row["personalOffersUnavailable"], false);
+        assert_eq!(row["results"][0]["bestDeal"]["totalCents"], 300);
+        assert_eq!(row["results"][0]["discounts"][1]["personalOfferIndex"], 0);
+    }
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn offer_lookup_failure_keeps_products_and_bad_inputs_make_no_requests() -> anyhow::Result<()>
+{
+    let (client, api) = connect(MockApi::new()).await?;
+    for mut args in [
+        json!({"quantity":0}),
+        json!({"quantity":1000}),
+        json!({"delivery_at":"tomorrow"}),
+        json!({"delivery_at":"2020-01-01T00:00:00Z"}),
+    ] {
+        args["query"] = json!("kahvi");
+        args["store_id"] = json!("N998");
+        assert!(call_tool(&client, "search_products", args).await.is_err());
+    }
+    assert!(api.calls().is_empty());
+    let view = call_tool(
+        &client,
+        "search_products",
+        json!({"query":"kahvi","store_id":"N998","include_personal_offers":true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(view["personalOffersUnavailable"], true);
+    assert_eq!(view["results"][0]["ean"], BANANA);
+    Ok(())
+}

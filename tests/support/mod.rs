@@ -342,6 +342,18 @@ fn mock_failure(kind: &str) -> ApiError {
 }
 
 fn package_lookup(path: &str) -> Option<Value> {
+    if path.starts_with("/kr-api/v2/product-search/") && path.contains("storeId=N999&") {
+        return Some(json!({"totalHits":80,"result":[
+            {"product":{"store":{"id":"N999","isLocal":false},"ean":OFFER_COFFEE_A,"isAvailable":true,
+                "mobilescan":{"discountLimited":false,"pricing":{
+                    "normal":{"price":5.00,"unit":"kpl","soldBy":{"kind":"piece"},"isApproximate":false},
+                    "batch":{"price":8.00,"amount":2,"unit":"kpl","isApproximate":false,"soldBy":{"kind":"piece"},
+                        "discountType":"PLUSSA","discountAvailability":{"web":true},
+                        "startDate":"2020-01-01T00:00:00Z","endDate":"2090-01-01T00:00:00Z"}
+                }}}},
+            {"product":{"ean":OFFER_COFFEE_B,"isAvailable":false}}
+        ]}));
+    }
     let (query, _) = path
         .strip_prefix("/kr-api/v2/product-search/")?
         .split_once('?')?;
@@ -427,6 +439,15 @@ fn canned_response(path: &str, body: Option<&Value>) -> Option<Value> {
     // `normalPricing` alongside a bundle `unit` ("3 kpl", not a per-item one).
     if path == "/kr-api/tos-offers" {
         let store_id = body.and_then(|b| b["storeId"].as_str()).unwrap_or_default();
+        if store_id == "N998" {
+            return Some(json!({"offers":"malformed"}));
+        }
+        if store_id == "N999" {
+            return Some(json!({"offers":[{
+                "pricing":{"price":3.00,"unit":{"fi":"pkt"}},"validUntil":"2080-01-01T00:00:00Z",
+                "remainingQuantity":1,"products":[{"product":{"ean":OFFER_COFFEE_A,"isAvailable":true}}]
+            }]}));
+        }
         if store_id == NO_OFFERS_STORE {
             return Some(json!({ "offers": [] }));
         }

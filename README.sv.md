@@ -156,8 +156,8 @@ För fjärrklienter, se [Streamable HTTP i den engelska guiden](README.md#remote
 |---|---|
 | `search_stores(query, limit?)` | Hittar en butik och dess `store_id`. |
 | `set_default_store(store_id)` | Sparar butiken som används när ett anrop saknar `store_id`. Den finns kvar efter omstart. |
-| `search_products(store_id?, query, limit?)` | Hittar varor och deras EAN-koder. Sök på finska. |
-| `search_products_batch(queries, store_id?, use_history?)` | Söker med upp till åtta finska sökord. Med `use_history=true` visas hur ofta varorna ingick i upp till fem levererade beställningar från butiken bland kontots tolv senaste beställningar. Upprepa bara sökningarna i `unfinished_queries`. |
+| `search_products(store_id?, query, limit?, offers_only?, quantity?, include_personal_offers?, delivery_at?)` | Hittar varor och deras EAN-koder. Sök på finska. |
+| `search_products_batch(queries, store_id?, use_history?, include_personal_offers?, delivery_at?)` | Söker med upp till åtta finska sökord. Med `use_history=true` visas hur ofta varorna ingick i upp till fem levererade beställningar från butiken bland kontots tolv senaste beställningar. Upprepa bara sökningarna i `unfinished_queries`. |
 | `get_cart(store_id?)` | Läser korgen, med varje varas `itemId`. |
 | `add_to_cart(store_id?, ean, quantity?, unit?, local_store_id?, allow_substitutes?)` | Sätter antalet för en vara via EAN. Standard är 1 `kpl`. |
 | `add_to_cart_batch(items, store_id?)` | Fyller på den inloggade kundens varukorg med upp till sex varor. Ange `ean` och önskat minsta antal `quantity` per vara. Kontrollera `unverified_eans` och `stopped_reason`. Servern kontrollerar tillgängligheten och godtar bara styckevaror som inte är butiksspecifika. Nya varor får inte ersättas. |
@@ -171,6 +171,10 @@ För fjärrklienter, se [Streamable HTTP i den engelska guiden](README.md#remote
 | `get_order(order_id?)` | Visar en tidigare beställning med varor, eller den senaste. |
 | `auth_status(store_id?)` | Visar om den sparade sessionen fortfarande är inloggad. |
 | `start_login(port?)`, `login_status()`, `cancel_login()` | Inloggning via assistenten. |
+
+Båda sökningarna visar ordinarie pris. Ange `include_personal_offers=true` för att matcha OmaPlussa-erbjudanden med EAN-koder. Listan kan vara tom om du är utloggad. Ange en framtida leveranstid i `delivery_at` i RFC3339-format med tidszon. Priserna är uppskattningar. Plussa-priser kräver medlemskap.
+
+Sök till exempel på `kahvi` med `offers_only=true` och `limit=50`. Fältet `scannedHits` visar hur många produkter som kontrollerades. Ange `quantity=2` för att se erbjudanden som ger rabatt på exakt två paket. Totalpriset `bestDeal.totalCents` omfattar även paket till ordinarie pris. Vid sökning med flera sökord räknar vi med ett paket. Jämför varje produkt för sig. Produkter med samma `personalOfferIndex` i ett svar delar på samma gräns.
 
 En korg hör till en butik, så korgverktygen behöver ett `store_id`. Till exempel är `N137`
 K-Citymarket Helsinki Ruoholahti. Oftast hittar assistenten en butik med `search_stores`,
