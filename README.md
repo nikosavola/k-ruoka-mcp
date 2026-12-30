@@ -222,9 +222,18 @@ Some of the tools behave in ways you might not expect.
 Errors come back as normal tool results marked `isError`, with a message that tells the
 model what to do next, such as running `login` again.
 
+### Migration from 0.2 to 0.3
+
+Refresh the tool list and update saved prompts before the first cart change. The new tools replace the old names without a compatibility switch.
+
+- Use `search_products` for both single searches and `search_products_batch`. Pass `{"queries":[{"query":"kahvi"}]}` even for one term. Read the hits from `results.kahvi.results`.
+- Replace `add_to_cart_batch` with `ensure_cart_items` for minimum quantities. Check `verifiedEans`, `unverifiedEans` and `stoppedReason` before retrying.
+- Replace `add_to_cart`, `update_cart_item` and `remove_from_cart` with `set_cart_item`. Always supply the exact quantity. To remove an item, pass its `item_id` and zero.
+- Use `compare_packages` to compare pack costs and `get_recurring_products` to find repeat purchases. Both leave the cart unchanged.
+
 ### Product search and cart changes
 
-With MCP 2025-06-18 or later, read successful results from `structuredContent`. A short text block points there so proxies do not repeat the JSON. Older clients receive JSON as text. Errors still carry text. Refresh the tool list and any prompts that refer to older tool names. Arguments use snake_case and response fields use camelCase.
+With MCP 2025-06-18 or later, read successful results from `structuredContent`. A short text block points there so proxies do not repeat the JSON. Older clients receive JSON as text. Errors still carry text. Arguments use snake_case and response fields use camelCase.
 
 - `search_products` handles one to eight distinct Finnish queries. For example, `{"queries":[{"query":"jauheliha","limit":10},{"query":"tomaattimurska","quantity":2,"offers_only":true}]}`. The default limit is ten for a single term and five per term for multiple terms. The limits can total at most 50. Set `store_id`, `delivery_at`, `include_personal_offers` and `use_history` once for the whole call. Retry only `unfinishedQueries`.
 - `set_cart_item` sets an exact `quantity`. Give an `ean` for a positive total or an `item_id` from `get_cart` to edit an existing line. The latter keeps its unit by default and accepts zero for removal. Only EAN writes accept `local_store_id` and `allow_substitutes`.

@@ -202,9 +202,18 @@ En del av verktygen beter sig på sätt du kanske inte väntar dig.
 Fel kommer tillbaka som vanliga verktygsresultat märkta med `isError`, med ett
 meddelande som säger åt modellen vad den ska göra härnäst, till exempel köra `login` igen.
 
+### Uppgradering från 0.2 till 0.3
+
+Uppdatera verktygslistan och assistentens sparade instruktioner före den första ändringen i varukorgen. De gamla verktygsnamnen försvinner.
+
+- Använd `search_products` för enskilda sökningar och i stället för `search_products_batch`. Ange `{"queries":[{"query":"kahvi"}]}` även för ett enda sökord. Träffarna finns i `results.kahvi.results`.
+- Ersätt `add_to_cart_batch` med `ensure_cart_items` för att ange minsta antal. Kontrollera `verifiedEans`, `unverifiedEans` och `stoppedReason` före ett nytt försök.
+- Ersätt `add_to_cart`, `update_cart_item` och `remove_from_cart` med `set_cart_item`. Ange alltid den exakta mängden. Ta bort en vara genom att ange dess `item_id` och mängden noll.
+- Jämför förpackningspriser med `compare_packages` och hitta återkommande köp med `get_recurring_products`. Båda lämnar varukorgen oförändrad.
+
 ### Produktsökning och ändringar i varukorgen
 
-Från och med MCP-version 2025-06-18 finns resultatet av ett lyckat anrop i `structuredContent`. En kort texthänvisning hindrar proxyservern från att upprepa JSON-svaret. Äldre versioner får JSON som text. Fel skickas som text. Uppdatera verktygslistan och assistentens instruktioner. Parametrarna använder snake_case och svarsfälten camelCase.
+Från och med MCP-version 2025-06-18 finns resultatet av ett lyckat anrop i `structuredContent`. En kort texthänvisning hindrar proxyservern från att upprepa JSON-svaret. Äldre versioner får JSON som text. Fel skickas som text. Parametrarna använder snake_case och svarsfälten camelCase.
 
 - `search_products` tar en till åtta olika sökningar på finska, till exempel `{"queries":[{"query":"jauheliha"},{"query":"tomaattimurska","quantity":2,"offers_only":true}]}`. Summan av sökningarnas resultatgränser får vara högst 50. Upprepa bara sökningarna i `unfinishedQueries`.
 - `set_cart_item` anger exakt mängd. Ange antingen `ean` med en positiv mängd eller en befintlig rads `item_id` med en ny mängd. I det senare fallet behålls enheten som standard. Noll tar bort raden.

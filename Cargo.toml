@@ -1,6 +1,6 @@
 [package]
 name = "k-ruoka-mcp"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 # The dependency floor, not a guess: the locked tree declares 1.88 (darling, rmcp), and
 # `cargo +1.88 check --all-targets --locked` passes. ci.yml holds it to that, otherwise the
