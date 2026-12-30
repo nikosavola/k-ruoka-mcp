@@ -176,14 +176,11 @@ open validation questions, see [issue #51](https://github.com/nikosavola/k-ruoka
 |---|---|
 | `search_stores(query, limit?)` | Finds a store and its `store_id`. |
 | `set_default_store(store_id)` | Saves the store to use when a call leaves out `store_id`. It is kept across restarts. |
-| `search_products(store_id?, query, limit?, offers_only?, quantity?, include_personal_offers?, delivery_at?)` | Finds products and their EANs. Search in Finnish. |
-| `search_products_batch(queries, store_id?, use_history?, include_personal_offers?, delivery_at?)` | Search up to eight Finnish queries. With `use_history=true`, count matching available EANs in up to five delivered orders for the store among the latest twelve orders. Retry only the queries listed in `unfinished_queries`. |
+| `search_products(queries, store_id?, use_history?, include_personal_offers?, delivery_at?)` | Search up to eight Finnish queries. With `use_history=true`, count matching available EANs in up to five delivered orders for the store among the latest twelve orders. Retry only the queries listed in `unfinishedQueries`. |
 | `compare_packages(query, reference_ean, grams?, millilitres?, from_cart?, store_id?, delivery_at?, include_personal_offers?)` | Compare the minimum whole packs needed for a weight, volume or one existing cart line. Pass exactly one of grams, millilitres or from_cart=true. Returns up to five cheaper alternatives from the first 50 results with matching category and ingredient ID. Check labels and dietary needs. Savings are catalogue estimates in cents, assuming Plussa eligibility. No cart changes. |
 | `get_cart(store_id?)` | Reads the cart, with each item's `itemId`. |
-| `add_to_cart(store_id?, ean, quantity?, unit?, local_store_id?, allow_substitutes?)` | Sets the quantity of a product by EAN. The default is 1 `kpl`. |
-| `add_to_cart_batch(items, store_id?)` | Ensure minimum totals for up to six distinct EANs in the signed-in cart. Each item takes `ean` and an integer `quantity` in pieces. The server checks availability and rejects store-local and weight-priced products before writing. New items have substitutions disabled. Check `unverified_eans` and `stopped_reason` for partial changes. |
-| `update_cart_item(store_id?, item_id, quantity, unit?)` | Sets the quantity of an item already in the cart. 0 removes it. |
-| `remove_from_cart(store_id?, item_id)` | Removes an item. |
+| `set_cart_item(quantity, ean?, item_id?, store_id?, unit?, local_store_id?, allow_substitutes?)` | Set an exact total by EAN or cart item ID. Only an item ID accepts zero for removal. Only EAN writes accept local_store_id and allow_substitutes. |
+| `ensure_cart_items(items, store_id?)` | Ensure minimum totals for up to six distinct EANs in the signed-in cart. Each item takes `ean` and an integer `quantity` in pieces. The server checks availability and rejects store-local and weight-priced products before writing. New items have substitutions disabled. Check `unverifiedEans` and `stoppedReason` for partial changes. |
 | `clear_cart(store_id?)` | Empties the cart. You can't undo this. |
 | `get_store_offers(store_id?, category?, offset?, min_percent?, delivery_at?)` | Browse featured online deals and get category slugs. Pass a slug to browse that category. Each page ranks up to 12 promotions by percent saved and shows one eligible product per deal. Follow nextOffset for more. Check unresolvedGroups for missing details. Prices in cents cover the full bundle. Use get_personal_offers for OmaPlussa. |
 | `get_personal_offers(store_id?)` | Lists your OmaPlussa offers. |
@@ -195,26 +192,26 @@ open validation questions, see [issue #51](https://github.com/nikosavola/k-ruoka
 | `auth_status(store_id?)` | Tells whether the saved session is still signed in. |
 | `start_login(port?)`, `login_status()`, `cancel_login()` | Sign in through the assistant. |
 
-Both searches keep the regular price. Set `include_personal_offers=true` to match OmaPlussa by EAN. A signed-out account can return an empty list. Set `delivery_at` to a future RFC3339 timestamp with an offset to check advertised validity. Prices are estimates. Plussa requires membership.
+Product search keeps the regular price. Set `include_personal_offers=true` to match OmaPlussa by EAN. A signed-out account can return an empty list. Set `delivery_at` to a future RFC3339 timestamp with an offset to check advertised validity. Prices are estimates. Plussa requires membership.
 
-For example, search for `kahvi` with `offers_only=true` and `limit=50`. Only the first `scannedHits` products were checked. Add `quantity=2` to keep offers that save money on exactly two packs. `bestDeal.totalCents` includes regular-priced leftovers and assumes one pack in batch searches. Compare each EAN separately. Products with the same `personalOfferIndex` share a limit within a response.
+For example, search for `kahvi` with `offers_only=true` and `limit=50`. Only the first `scannedHits` products were checked. Add `quantity=2` to keep offers that save money on exactly two packs. `bestDeal.totalCents` includes regular-priced leftovers and assumes one pack if quantity is omitted. Compare each EAN separately. Products with the same `personalOfferIndex` share a limit within a response.
 
 A cart belongs to a store, so the cart tools need a `store_id`. For example, `N137` is
 K-Citymarket Helsinki Ruoholahti. A typical session finds a store with `search_stores`,
-turns a product name into an EAN with `search_products`, then calls `add_to_cart`. To buy
+turns a product name into an EAN with `search_products`, then calls `set_cart_item`. To buy
 something again, `get_order` gives each item's EAN, amount and unit in the form
-`add_to_cart` takes.
+`set_cart_item` takes.
 
 Some of the tools behave in ways you might not expect.
 
-- `add_to_cart` sets the quantity. It doesn't add to it. Calling it twice with
+- `set_cart_item` sets the quantity. It doesn't add to it. Calling it twice with
   `quantity: 1` leaves one item in the cart. We measured this on the live site.
 - `item_id` is not an EAN. It exists only once the item is in the cart, so call
   `get_cart` first. K-Ruoka answers a wrong id with success and changes nothing, so the
   server checks the id and lists the valid ones.
 - Check `isAvailable` in search results. A product can be in the catalogue but not for
-  sale at that store, and `add_to_cart` still accepts its EAN.
-- `update_cart_item` keeps the item's unit unless you pass one. The wrong unit turns
+  sale at that store, and `set_cart_item` still accepts its EAN.
+- When given `item_id`, `set_cart_item` keeps the item's unit unless you pass one. The wrong unit turns
   2 kg into 2 pieces.
 - The offers seen so far were already on the Plussa card, so adding an offer's product to
   the cart is enough to use it.
@@ -224,6 +221,13 @@ Some of the tools behave in ways you might not expect.
 
 Errors come back as normal tool results marked `isError`, with a message that tells the
 model what to do next, such as running `login` again.
+
+### Product search and cart changes
+
+With MCP 2025-06-18 or later, read successful results from `structuredContent`. A short text block points there so proxies do not repeat the JSON. Older clients receive JSON as text. Errors still carry text. Refresh the tool list and any prompts that refer to older tool names. Arguments use snake_case and response fields use camelCase.
+
+- `search_products` handles one to eight distinct Finnish queries. For example, `{"queries":[{"query":"jauheliha","limit":10},{"query":"tomaattimurska","quantity":2,"offers_only":true}]}`. The default limit is ten for a single term and five per term for multiple terms. The limits can total at most 50. Set `store_id`, `delivery_at`, `include_personal_offers` and `use_history` once for the whole call. Retry only `unfinishedQueries`.
+- `set_cart_item` sets an exact `quantity`. Give an `ean` for a positive total or an `item_id` from `get_cart` to edit an existing line. The latter keeps its unit by default and accepts zero for removal. Only EAN writes accept `local_store_id` and `allow_substitutes`.
 
 ### Signing in through the assistant
 

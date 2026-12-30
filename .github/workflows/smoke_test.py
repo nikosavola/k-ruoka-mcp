@@ -31,12 +31,11 @@ from pathlib import Path
 # Sorted, and the count comes from this list rather than the message: hard-coding "six"
 # is how this went stale, blocking a release over a wheel that was fine.
 EXPECTED_TOOLS = sorted([
-    "add_to_cart",
-    "add_to_cart_batch",
     "auth_status",
     "cancel_login",
     "clear_cart",
     "compare_packages",
+    "ensure_cart_items",
     "get_cart",
     "get_order",
     "get_personal_offers",
@@ -46,13 +45,11 @@ EXPECTED_TOOLS = sorted([
     "list_orders",
     "list_shopping_lists",
     "login_status",
-    "remove_from_cart",
     "search_products",
-    "search_products_batch",
     "search_stores",
+    "set_cart_item",
     "set_default_store",
     "start_login",
-    "update_cart_item",
 ])
 
 wheel_dir = Path(sys.argv[1] if len(sys.argv) > 1 else "dist")

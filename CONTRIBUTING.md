@@ -127,10 +127,7 @@ Tool errors go back as normal tool results with `isError: true`, not as JSON-RPC
 A client may treat a protocol error as a transport failure, and then the model never sees
 the message, which is the part that tells it what to do.
 
-Arguments K-Ruoka would accept but that do nothing useful are rejected up front: a
-quantity of 0 or less on `add_to_cart`, a negative one on `update_cart_item`, and an EAN
-K-Ruoka has no record of. K-Ruoka would answer the first with `200`, and the last by
-adding a placeholder called *Unknown product*, which the server rolls back.
+`set_cart_item` requires a positive quantity for an EAN. With an existing cart item ID, zero removes the line. Negative quantities are rejected before contacting the store. K-Ruoka can insert a placeholder for an unknown EAN, so the server checks the result and rolls back that line.
 
 ## Scope
 

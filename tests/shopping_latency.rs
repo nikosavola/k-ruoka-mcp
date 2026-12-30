@@ -20,13 +20,11 @@ fn has_products(result: &Value) -> bool {
 }
 
 fn complete(result: &Value, queries: &[&str]) -> bool {
-    if queries.is_empty() {
-        return has_products(result);
-    }
-    result["unfinished_queries"]
-        .as_array()
-        .is_some_and(Vec::is_empty)
-        && result["history_unavailable"] == false
+    !queries.is_empty()
+        && result["unfinishedQueries"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+        && result["historyUnavailable"] == false
         && queries.iter().all(|q| has_products(&result["results"][*q]))
 }
 
@@ -34,8 +32,7 @@ fn complete(result: &Value, queries: &[&str]) -> bool {
 fn latency_requires_available_hits_for_every_query() {
     let hit = json!({"results":[{"isAvailable":true,"ean":"123"}]});
     let mut batch =
-        json!({"results":{"milk":hit},"unfinished_queries":[],"history_unavailable":false});
-    assert!(complete(&hit, &[]));
+        json!({"results":{"milk":hit},"unfinishedQueries":[],"historyUnavailable":false});
     assert!(!complete(&json!({"results":[]}), &[]));
     assert!(complete(&batch, &["milk"]));
     assert!(!complete(&batch, &["milk", "eggs"]));
@@ -62,24 +59,9 @@ async fn shopping_latency() -> Result<()> {
     });
     let client = ().serve(b).await?;
     let queries = ["naudan jauheliha", "tomaattimurska", "lasagnelevy"];
-    let mut cases = vec![
-        (
-            "single",
-            "search_products",
-            json!({"query":queries[0],"store_id":store,"limit":5}),
-        ),
-        (
-            "batch",
-            "search_products_batch",
-            json!({"queries":queries,"store_id":store}),
-        ),
-    ];
+    let mut cases = vec![("single", &queries[..1]), ("batch", &queries[..])];
     if std::env::var("K_RUOKA_BENCH_HISTORY").as_deref() == Ok("1") {
-        cases.push((
-            "history",
-            "search_products_batch",
-            json!({"queries":queries,"store_id":store,"use_history":true}),
-        ));
+        cases.push(("history", &queries[..]));
     }
     let measurement = async {
         if std::env::var("K_RUOKA_BENCH_PREWARM").as_deref() == Ok("1") {
@@ -87,21 +69,23 @@ async fn shopping_latency() -> Result<()> {
             session.with_page(|_| async { Ok(()) }).await?;
             println!("browser prewarm {:?}", start.elapsed());
         }
-        for (case, tool, args) in cases {
+        for (case, terms) in cases {
+            let searches: Vec<_> = terms
+                .iter()
+                .map(|query| json!({"query":query,"limit":5}))
+                .collect();
+            let args = json!({"store_id":store,"queries":searches,"use_history":case=="history"});
             let mut warm = Vec::new();
             for run in 0..6 {
                 let start = Instant::now();
-                let result = support::call_tool(&client, tool, args.clone())
+                let result = support::call_tool(&client, "search_products", args.clone())
                     .await
                     .map_err(|_| anyhow::anyhow!("{case} failed"))?;
                 let elapsed = start.elapsed();
-                ensure!(
-                    complete(&result, if case == "single" { &[] } else { &queries }),
-                    "incomplete {case}"
-                );
+                ensure!(complete(&result, terms), "incomplete {case}");
                 if case == "history" {
                     ensure!(
-                        result["delivered_orders_checked"]
+                        result["deliveredOrdersChecked"]
                             .as_u64()
                             .unwrap_or_default()
                             > 0,

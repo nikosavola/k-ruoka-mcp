@@ -242,7 +242,7 @@ pub struct CartView {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CartItemView {
-    /// Pass this as `item_id` to `update_cart_item` / `remove_from_cart`.
+    /// Use this as `item_id` for changes or removal.
     pub item_id: String,
     pub ean: String,
     pub name: String,
@@ -313,7 +313,7 @@ pub struct SearchProduct {
     pub brand: Option<Brand>,
     /// Whether it can be bought at this store right now, as opposed to merely existing
     /// in the catalogue. Surfaced because an unavailable hit is still a valid EAN and
-    /// `add_to_cart` would accept it.
+    /// `set_cart_item` would accept it.
     #[serde(default)]
     pub is_available: bool,
     /// Price lives under `mobilescan`, not at the top level, and is absent often enough
@@ -428,7 +428,7 @@ pub struct ProductView {
     pub best_deal: Option<discounts::Estimate>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub discounts: Vec<discounts::Discount>,
-    /// Pass this as `ean` to `add_to_cart`.
+    /// Use this as `ean` for cart writes.
     pub ean: String,
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -667,7 +667,7 @@ pub struct PersonalOfferView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub valid_until: Option<String>,
     /// Any one of these that is available redeems the offer -- pass an available EAN
-    /// to `add_to_cart`. `is_available` still has to be checked here, same as
+    /// for cart writes. `is_available` still has to be checked here, same as
     /// `search_products`: an offer can list a product this store does not stock.
     /// Every offer observed so far was already loaded onto the account's Plussa card
     /// with no separate activation call; not verified as a universal K-Ruoka guarantee.
@@ -677,7 +677,7 @@ pub struct PersonalOfferView {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonalOfferProductView {
-    /// Pass this as `ean` to `add_to_cart`.
+    /// Use this as `ean` for cart writes.
     pub ean: String,
     pub name: String,
     /// `false` means the EAN is real but not buyable at this store right now.
@@ -978,10 +978,10 @@ pub struct OrderView {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OrderItemView {
-    /// Pass this as `ean` to `add_to_cart`.
+    /// Use this as `ean` for cart writes.
     pub ean: String,
     pub name: String,
-    /// What was ordered. Pass both to `add_to_cart` as `quantity` and `unit` to order
+    /// What was ordered. Pass both as `quantity` and `unit` to order
     /// the same again.
     pub amount: f64,
     pub unit: String,
@@ -993,8 +993,7 @@ pub struct OrderItemView {
     pub price: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub price_unit: Option<String>,
-    /// Set only for a store-local product. Pass it as `local_store_id` to `add_to_cart`;
-    /// the frontend fills that field from the same `store.id` when `isLocal` is set.
+    /// Set only for a store-local product. Pass it as `local_store_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local_store_id: Option<String>,
 }

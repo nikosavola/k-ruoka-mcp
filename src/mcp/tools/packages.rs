@@ -13,11 +13,45 @@ use crate::types::{Basket, ProductSearchResponse, ProductView, SearchProduct};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// Home Assistant validates each branch separately and defaults to rejecting other fields.
+#[schemars(extend("oneOf" = [
+    {
+        "additionalProperties": true,
+        "required": ["grams"],
+        "properties": {
+            "grams": {"type": "integer"},
+            "from_cart": {"enum": [false, null]},
+            "millilitres": {"type": "null"}
+        }
+    },
+    {
+        "additionalProperties": true,
+        "required": ["millilitres"],
+        "properties": {
+            "millilitres": {"type": "integer"},
+            "from_cart": {"enum": [false, null]},
+            "grams": {"type": "null"}
+        }
+    },
+    {
+        "additionalProperties": true,
+        "required": ["from_cart"],
+        "properties": {
+            "from_cart": {"const": true},
+            "grams": {"type": "null"},
+            "millilitres": {"type": "null"}
+        }
+    }
+]))]
 pub struct Request {
     store_id: Option<String>,
+    #[schemars(length(min = 1))]
     query: String,
+    #[schemars(regex(pattern = r"^[0-9]+$"))]
     reference_ean: String,
+    #[schemars(range(min = 1))]
     grams: Option<u32>,
+    #[schemars(range(min = 1))]
     millilitres: Option<u32>,
     from_cart: Option<bool>,
     include_personal_offers: Option<bool>,
@@ -25,6 +59,7 @@ pub struct Request {
 }
 
 #[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Comparison {
     category_path: String,
     ingredient_id: String,
@@ -32,13 +67,14 @@ pub struct Comparison {
     total_hits: u64,
     unit: String,
     required: u32,
-    reference: Quote,
-    alternatives: Vec<Quote>,
     skipped_shared_offers: usize,
     personal_offers_unavailable: Option<bool>,
+    reference: Quote,
+    alternatives: Vec<Quote>,
 }
 
 #[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 struct Quote {
     product: ProductView,
     pack_size: u32,

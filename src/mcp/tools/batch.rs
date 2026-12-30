@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
-use rmcp::schemars;
+use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::time::{Instant, timeout_at};
@@ -11,17 +11,37 @@ use crate::types::{AmountInfo, Basket, BasketEvent, DEFAULT_UNIT, NewItem, Produ
 use jiff::Timestamp;
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct Searches {
+#[serde(deny_unknown_fields)]
+pub struct Search {
     pub store_id: Option<String>,
-    pub queries: Vec<String>,
+    #[schemars(length(min = 1, max = 8))]
+    pub queries: Vec<SearchTerm>,
+    /// Count purchases in up to five recent deliveries.
     pub use_history: Option<bool>,
-    /// Include private `OmaPlussa` offers for the signed-in account.
+    /// Check private `OmaPlussa` offers.
     pub include_personal_offers: Option<bool>,
     /// Future RFC3339 delivery time with offset. Defaults to now.
     pub delivery_at: Option<String>,
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct SearchTerm {
+    #[schemars(length(min = 1))]
+    query: String,
+    /// Default 10 for one search, 5 each for multiple.
+    #[schemars(range(min = 1, max = 50))]
+    limit: Option<u32>,
+    /// Packages for bestDeal, default 1.
+    #[schemars(range(min = 1, max = 999))]
+    quantity: Option<u16>,
+    /// Filter hits to offers. With quantity, require actual savings.
+    offers_only: Option<bool>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Matches {
     results: BTreeMap<String, ProductSearchView>,
     unfinished_queries: Vec<String>,
@@ -31,8 +51,10 @@ pub struct Matches {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Batch {
     pub store_id: Option<String>,
+    #[schemars(length(min = 1, max = 6))]
     pub items: Vec<Line>,
 }
 
@@ -40,11 +62,14 @@ pub struct Batch {
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct Line {
+    #[schemars(regex(pattern = r"^([0-9]{8}|[0-9]{12,14})$"))]
     ean: String,
+    #[schemars(range(min = 1, max = 999))]
     quantity: u16,
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Outcome {
     verified_eans: Vec<String>,
     unverified_eans: Vec<String>,
@@ -52,38 +77,53 @@ pub struct Outcome {
 }
 
 impl CartServer {
-    pub(super) async fn batch_search(&self, args: Searches) -> Result<Matches, ToolFailure> {
+    pub(super) async fn batch_search(&self, args: Search) -> Result<Matches, ToolFailure> {
         let store = self.resolve_store(args.store_id)?;
         let at = delivery_time(args.delivery_at.as_deref())?;
         if !(1..=8).contains(&args.queries.len())
-            || args.queries.iter().any(|q| q.trim().is_empty())
+            || args.queries.iter().any(|q| q.query.trim().is_empty())
         {
             return Err(ToolFailure(
-                "Supply 1 to 8 nonempty Finnish queries.".into(),
+                "Supply 1 to 8 Finnish queries. Queries must not be empty.".into(),
             ));
+        }
+        let default_limit = if args.queries.len() == 1 { 10 } else { 5 };
+        let mut budget = 50;
+        let mut seen = HashSet::new();
+        for q in &args.queries {
+            let limit = q.limit.unwrap_or(default_limit);
+            if !(1..=999).contains(&q.quantity.unwrap_or(1)) || !(1..=budget).contains(&limit) {
+                return Err(ToolFailure(
+                    "Use 1-999 packages and 1-50 hits per query, at most 50 hits in total.".into(),
+                ));
+            }
+            if !seen.insert(q.query.trim()) {
+                return Err(ToolFailure("Use distinct queries.".into()));
+            }
+            budget -= limit;
         }
         // Assist cancels the entire tool at 30 seconds, including transport time.
         let deadline = Instant::now() + Duration::from_secs(24);
         let mut results = BTreeMap::new();
         let mut unfinished_queries = Vec::new();
         let catalog = self.catalog();
-        let mut queries = args.queries.iter().map(|q| q.trim());
-        while let Some(query) = queries.next() {
-            if results.contains_key(query) {
-                continue;
-            }
-            match timeout_at(deadline, catalog.search_products(&store, query, Some(5))).await {
+        let mut queries = args.queries.iter();
+        while let Some(q) = queries.next() {
+            let query = q.query.trim();
+            let limit = q.limit.unwrap_or(default_limit);
+            match timeout_at(
+                deadline,
+                catalog.search_products(&store, query, Some(limit)),
+            )
+            .await
+            {
                 Ok(Ok(found)) => {
-                    results.insert(query.to_owned(), found);
+                    results.insert(query.to_owned(), (found, q));
                 }
                 Ok(Err(err)) if results.is_empty() => return Err(to_tool_failure(err)),
                 _ => {
                     unfinished_queries.push(query.to_owned());
-                    unfinished_queries.extend(
-                        queries
-                            .filter(|q| !results.contains_key(*q))
-                            .map(str::to_owned),
-                    );
+                    unfinished_queries.extend(queries.map(|q| q.query.trim().to_owned()));
                     break;
                 }
             }
@@ -95,17 +135,19 @@ impl CartServer {
                 deadline,
             )
             .await;
-        let pricing = Pricing {
-            store: &store,
-            at: at.unwrap_or_else(Timestamp::now),
-            personal: &personal,
-            quantity: 1,
-        };
+        let at = at.unwrap_or_else(Timestamp::now);
         let results = results
             .into_iter()
-            .map(|(query, found)| {
-                let mut view = pricing.search(found);
+            .map(|(query, (found, q))| {
+                let mut view = Pricing {
+                    store: &store,
+                    at,
+                    personal: &personal,
+                    quantity: q.quantity.unwrap_or(1),
+                }
+                .search(found);
                 view.personal_offers_unavailable = unavailable;
+                super::filter_offers(&mut view, q.offers_only, q.quantity);
                 (query, view)
             })
             .collect();

@@ -42,15 +42,18 @@
 //! Every cart tool takes a `store_id` -- find one with `search_stores`, or call
 //! `set_default_store` once and omit it afterwards.
 //!
-//! - `search_stores`, `search_products` -- read-only lookups. Search in Finnish; the
-//!   catalogue is.
-//! - `get_cart`, `add_to_cart`, `update_cart_item`, `remove_from_cart`, `clear_cart` --
-//!   the cart itself. `add_to_cart` takes an EAN and *sets* the quantity, it does not
-//!   add to it.
+//! Read successful responses from `structuredContent` with MCP 2025-06-18 or later.
+//! Older clients receive JSON as text. Tool errors carry text.
+//!
+//! - `search_stores` and `search_products` find stores and products. Pass one to eight
+//!   Finnish query objects in `queries`.
+//! - `get_cart` reads the cart. `ensure_cart_items` fills minimum package totals.
+//!   `set_cart_item` sets an exact quantity by EAN or item ID. A zero quantity with
+//!   an item ID removes the line. `clear_cart` empties the cart.
 //! - `get_personal_offers` -- the account's OmaPlussa-edut offers, read-only.
 //! - `list_shopping_lists`, `get_shopping_list` -- saved lists and their items, read-only.
 //! - `list_orders`, `get_order` -- past web orders and their items, read-only. An
-//!   item's EAN, amount and unit go straight to `add_to_cart` to order it again.
+//!   item's EAN, amount and unit go straight to `set_cart_item` to order it again.
 //! - `auth_status`, `start_login`, `login_status`, `cancel_login` -- signing in through
 //!   the assistant instead of a terminal.
 //!

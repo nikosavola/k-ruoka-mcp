@@ -3,7 +3,7 @@
 mod batch;
 mod packages;
 mod recurring;
-use crate::types::{PersonalOffer, discounts::Pricing};
+use crate::types::PersonalOffer;
 use jiff::Timestamp;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -33,15 +33,10 @@ use crate::types::{
 };
 
 /// Used on argument structs where the caller must always supply a store id.
-const STORE_ID_DESC: &str = "K-Ruoka store id, e.g. \"N137\" for K-Citymarket Helsinki \
-                             Ruoholahti. A cart belongs to a store. Use search_stores to \
-                             find one.";
+const STORE_ID_DESC: &str = "Store ID from search_stores.";
 
 /// Used on argument structs where the store id may be omitted when a default has been set.
-const STORE_ID_OPT_DESC: &str = "K-Ruoka store id, e.g. \"N137\" for K-Citymarket Helsinki \
-                                  Ruoholahti. A cart belongs to a store. Use search_stores to \
-                                  find one. May be omitted if a default store was set with \
-                                  set_default_store.";
+const STORE_ID_OPT_DESC: &str = "Omit to use the default store.";
 
 /// Used by tools whose only argument is a store id that may fall back to the default
 /// (e.g. `get_cart` and `list_shopping_lists`).
@@ -70,16 +65,20 @@ pub struct StoreOffersArg {
     #[schemars(description = STORE_ID_OPT_DESC)]
     pub store_id: Option<String>,
     /// Omit for featured offers and category slugs. Use a returned slug for a category.
+    #[schemars(regex(pattern = r"^[a-z0-9-]{1,120}$"))]
     pub category: Option<String>,
-    /// Use the previous nextOffset to browse the same category.
+    /// Previous nextOffset in this category.
     pub offset: Option<u32>,
-    /// Minimum percentage saved on a complete bundle, 0 to 100.
+    /// Minimum percent saved on a complete bundle.
+    #[schemars(range(max = 100))]
     pub min_percent: Option<u8>,
     /// Future RFC3339 delivery time with offset. Filters current campaigns by validity.
     pub delivery_at: Option<String>,
 }
 
-const LIMIT_DESC: &str = "How many results to return. Defaults to 10, capped at 50.";
+const RECURRING_DESC: &str = "Piece goods in at least three of up to five recent deliveries here. Lower median quantity. Check need, stock and cart before restocking.";
+const COMPARE_DESC: &str = "Find up to five cheaper packs among 50 hits sharing category and ingredientId. Give one of grams, millilitres or from_cart=true. Check labels and diet. Plussa assumed, OmaPlussa opt-in. No stacking.";
+const LIMIT_DESC: &str = "Default 10.";
 
 /// Matches the `login` subcommand's own default, so the printed instructions and this
 /// tool agree without the caller having to think about it.
@@ -87,34 +86,8 @@ const DEFAULT_DEBUG_PORT: u16 = 9222;
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct StartLoginArg {
-    #[schemars(
-        description = "Chrome remote-debugging port, for reaching the browser on a \
-                              headless host. Defaults to 9222. Only change it if that port \
-                              is taken."
-    )]
+    #[schemars(description = "Remote debugging port, default 9222.")]
     pub port: Option<u16>,
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct SearchProductsArg {
-    /// Include private `OmaPlussa` offers for the signed-in account.
-    pub include_personal_offers: Option<bool>,
-    /// Filter the first limit hits to offers. With quantity, require actual savings.
-    pub offers_only: Option<bool>,
-    /// Packages per EAN, 1 to 999. Defaults to one for bestDeal.
-    pub quantity: Option<u16>,
-    /// Future RFC3339 delivery time with offset. Defaults to now.
-    pub delivery_at: Option<String>,
-    #[schemars(description = STORE_ID_OPT_DESC)]
-    pub store_id: Option<String>,
-    #[schemars(
-        description = "What to search for, in Finnish -- the catalogue is Finnish, so \
-                              \"maito\" finds far more than \"milk\". Free text, e.g. \
-                              \"pirkka banaani\" or \"kaurajuoma\"."
-    )]
-    pub query: String,
-    #[schemars(description = LIMIT_DESC)]
-    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -124,7 +97,7 @@ pub struct SearchStoresArg {
                               Tampere\"."
     )]
     pub query: String,
-    #[schemars(description = LIMIT_DESC)]
+    #[schemars(description = LIMIT_DESC, range(min = 1, max = 50))]
     pub limit: Option<u32>,
 }
 
@@ -138,12 +111,9 @@ pub struct GetShoppingListArg {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ListOrdersArg {
-    #[schemars(
-        description = "How many of the newest orders to skip. Defaults to 0. Pass \
-                              the previous page's nextOffset to page back."
-    )]
+    #[schemars(description = "Previous nextOffset, default 0.")]
     pub offset: Option<u32>,
-    #[schemars(description = LIMIT_DESC)]
+    #[schemars(description = LIMIT_DESC, range(min = 1, max = 50))]
     pub limit: Option<u32>,
 }
 
@@ -156,71 +126,49 @@ pub struct GetOrderArg {
     pub order_id: Option<String>,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct AddArg {
-    #[schemars(description = STORE_ID_OPT_DESC)]
-    pub store_id: Option<String>,
-    #[schemars(description = "Product EAN barcode. Use search_products to find one.")]
-    pub ean: String,
-    #[schemars(
-        description = "Resulting quantity, not an increment. Defaults to 1. Must be greater \
-                              than 0. K-Ruoka caps it at 999."
-    )]
-    pub quantity: Option<f64>,
-    #[schemars(
-        description = "Unit for the quantity. Defaults to \"kpl\" (pieces), which is \
-                              correct even for items priced by weight. Passed through to \
-                              K-Ruoka verbatim and not validated."
-    )]
-    pub unit: Option<String>,
-    #[schemars(description = "Only for store-local products; omit for the common case.")]
-    pub local_store_id: Option<String>,
-    #[schemars(
-        description = "Let the store substitute a similar product if this one is out \
-                              of stock. Defaults to true, matching the website."
-    )]
-    pub allow_substitutes: Option<bool>,
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+// Home Assistant validates each branch separately and defaults to rejecting other fields.
+#[schemars(extend("oneOf" = [
+    {
+        "additionalProperties": true,
+        "required": ["ean"],
+        "properties": {
+            "ean": {"type": "string"},
+            "item_id": {"type": "null"},
+            "quantity": {"exclusiveMinimum": 0}
+        }
+    },
+    {
+        "additionalProperties": true,
+        "required": ["item_id"],
+        "properties": {
+            "item_id": {"type": "string"},
+            "ean": {"type": "null"},
+            "local_store_id": {"type": "null"},
+            "allow_substitutes": {"type": "null"}
+        }
+    }
+]))]
+struct SetItem {
+    store_id: Option<String>,
+    #[schemars(length(min = 1))]
+    ean: Option<String>,
+    /// Cart itemId from `get_cart`, NOT the EAN.
+    #[schemars(length(min = 1))]
+    item_id: Option<String>,
+    #[schemars(range(min = 0, max = 999))]
+    quantity: f64,
+    /// Defaults to kpl for EAN, existing unit for `item_id`.
+    unit: Option<String>,
+    local_store_id: Option<String>,
+    /// EAN only, default true.
+    allow_substitutes: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct UpdateArg {
-    #[schemars(description = STORE_ID_OPT_DESC)]
-    pub store_id: Option<String>,
-    #[schemars(
-        description = "The basket item id from get_cart's `itemId` -- NOT the EAN. \
-                              Call get_cart first to resolve it."
-    )]
-    pub item_id: String,
-    #[schemars(
-        description = "New quantity. 0 removes the item. Negative is rejected. K-Ruoka caps \
-                              it at 999."
-    )]
-    pub quantity: f64,
-    #[schemars(
-        description = "Unit for the quantity. Defaults to the unit the item already has, \
-                              which is almost always what you want -- passing the wrong one \
-                              converts the item (e.g. 2 kg becomes 2 pieces)."
-    )]
-    pub unit: Option<String>,
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoveArg {
-    #[schemars(description = STORE_ID_OPT_DESC)]
-    pub store_id: Option<String>,
-    #[schemars(
-        description = "The basket item id from get_cart's `itemId` -- NOT the EAN. \
-                              Call get_cart first to resolve it."
-    )]
-    pub item_id: String,
-}
-
-/// `store_id` is optional here, unlike everywhere else: any store reports the same
-/// `userInfo`, and the caller most likely to reach for this tool is someone whose
-/// setup is not working, who may not have a store id to hand.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct AuthArg {
-    #[schemars(description = "Optional. Any store works; defaults to a sensible one.")]
+    #[schemars(description = "Any store works.")]
     pub store_id: Option<String>,
 }
 
@@ -282,10 +230,19 @@ pub struct CartServer {
     /// Where to persist the default store between restarts. `None` in test/embedded
     /// contexts that have no real profile directory.
     store_path: Option<Arc<PathBuf>>,
-    /// Read by the `#[tool_handler]`-generated `call_tool`/`list_tools`, which
-    /// dead-code analysis does not see through.
-    #[expect(dead_code, reason = "read only by the macro-generated handlers")]
     tool_router: ToolRouter<Self>,
+}
+
+fn filter_offers(view: &mut ProductSearchView, offers_only: Option<bool>, quantity: Option<u16>) {
+    if offers_only == Some(true) {
+        view.results.retain(|p| {
+            if quantity.is_some() {
+                p.best_deal.is_some()
+            } else {
+                !p.discounts.is_empty()
+            }
+        });
+    }
 }
 
 fn delivery_time(value: Option<&str>) -> Result<Option<Timestamp>, ToolFailure> {
@@ -332,13 +289,8 @@ impl CartServer {
 
     pub fn with_login(api: Arc<dyn KrApi>, login: Arc<dyn LoginFlow>) -> Self {
         Self {
-            api,
             login: Some(login),
-            writes: Arc::default(),
-            recent: Arc::default(),
-            default_store: Arc::new(Mutex::new(None)),
-            store_path: None,
-            tool_router: Self::tool_router(),
+            ..Self::new(api)
         }
     }
 
@@ -455,8 +407,8 @@ fn to_tool_failure(e: ApiError) -> ToolFailure {
 #[tool_router]
 impl CartServer {
     #[tool(
-        annotations(read_only_hint = true, idempotent_hint = true),
-        description = "List products ordered as pieces at least three times in up to five delivered orders for this store among the latest twelve orders. Typical pieces is the lower median. Frequency is not a prediction of need. Check the cart and availability and ask before restocking."
+        annotations(title = "Repeated purchases", read_only_hint = true, idempotent_hint = true),
+        description = RECURRING_DESC
     )]
     async fn get_recurring_products(
         &self,
@@ -471,8 +423,8 @@ impl CartServer {
     }
 
     #[tool(
-        annotations(read_only_hint = true, idempotent_hint = true),
-        description = "Find up to five cheaper packs in the first 50 hits for a reference EAN with ingredientId from search_products. Compares minimum whole packs per EAN using catalog prices. Set include_personal_offers for OmaPlussa. Give a Finnish query and either grams, millilitres, or from_cart=true for one current cart line. Same ingredient ID and category are clues only. Check fat content, dietary constraints and organic labels before suggesting swaps. Estimates assume Plussa eligibility, no shared discounts or stacking. Never changes the cart."
+        annotations(title = "Compare package prices", read_only_hint = true, idempotent_hint = true),
+        description = COMPARE_DESC
     )]
     async fn compare_packages(
         &self,
@@ -482,21 +434,14 @@ impl CartServer {
     }
 
     #[tool(
-        annotations(read_only_hint = true, idempotent_hint = true),
-        description = "Search 1 to 8 Finnish product queries in one store. Set use_history=true to count past purchases of these available EANs in up to five recent delivered orders. Counts are preferences only. Retry only unfinished_queries in smaller batches. Missing history is not a negative preference. Discounts are online bundle totals in euro cents. Plussa requires membership. Set include_personal_offers for OmaPlussa. bestDeal assumes one package per EAN. Shared personalOfferIndex means shared uses. Recheck larger quantities with search_products."
+        annotations(
+            title = "Ensure minimum quantities",
+            destructive_hint = false,
+            idempotent_hint = true
+        ),
+        description = "Ensure minimum totals for 1-6 distinct non-local packaged EANs in the signed-in cart. New lines disallow substitutes. Check unverifiedEans and stoppedReason. Read cart before retrying partial writes."
     )]
-    async fn search_products_batch(
-        &self,
-        Parameters(args): Parameters<batch::Searches>,
-    ) -> Result<Json<batch::Matches>, ToolFailure> {
-        self.batch_search(args).await.map(Json)
-    }
-
-    #[tool(
-        annotations(destructive_hint = false, idempotent_hint = true),
-        description = "Ensure minimum final package totals for 1 to 6 distinct available EANs in the signed-in cart. Use only ordinary kpl products, no weight or local items. New items disallow substitutions. Skips quantities already covered at the initial read. Reads back the cart. Report unverified_eans and stopped_reason. Partial changes possible, check get_cart before retrying."
-    )]
-    async fn add_to_cart_batch(
+    async fn ensure_cart_items(
         &self,
         Parameters(args): Parameters<batch::Batch>,
     ) -> Result<Json<batch::Outcome>, ToolFailure> {
@@ -505,14 +450,7 @@ impl CartServer {
 
     #[tool(
         annotations(title = "Start login", read_only_hint = false, idempotent_hint = true),
-        description = "Open a browser for the user to sign in to K-Plussa by hand, and \
-                       return the instructions to give them. Use this when auth_status says \
-                       the session is not signed in. Relay the returned `instructions` \
-                       VERBATIM: they differ between a desktop and a headless host, and \
-                       only the running server knows which it is. Then poll login_status. \
-                       This never sees the user's credentials, and it takes over the \
-                       browser, so the cart tools will not work until the login finishes \
-                       or is cancelled."
+        description = "Start manual sign-in when auth_status is signed out. Relay instructions verbatim, then poll login_status. Holds the browser profile until done."
     )]
     async fn start_login(
         &self,
@@ -528,10 +466,7 @@ impl CartServer {
 
     #[tool(
         annotations(title = "Login status", read_only_hint = true, idempotent_hint = true),
-        description = "How the login started by start_login is going: `waiting`, \
-                       `signedIn`, `failed`, or `notStarted`. Poll this every 10 to 20 \
-                       seconds while the user signs in; they may need a couple of minutes \
-                       for a password manager and MFA."
+        description = "Poll after start_login. Relay any instructions verbatim."
     )]
     async fn login_status(&self) -> Result<Json<LoginProgress>, ToolFailure> {
         let progress = self.login_flow()?.status().await.map_err(to_tool_failure)?;
@@ -540,8 +475,7 @@ impl CartServer {
 
     #[tool(
         annotations(title = "Cancel login", idempotent_hint = true),
-        description = "Give up on a login in progress and close its browser, so the cart \
-                       tools work again. Any previously stored session is left untouched."
+        description = "Cancel a pending manual login and release the browser profile."
     )]
     async fn cancel_login(&self) -> Result<Json<LoginProgress>, ToolFailure> {
         let progress = self.login_flow()?.cancel().await.map_err(to_tool_failure)?;
@@ -556,11 +490,7 @@ impl CartServer {
             destructive_hint = false,
             idempotent_hint = true
         ),
-        description = "Set a default store so other tools can omit store_id. Once set, \
-                       any tool that takes a store_id will use this value when store_id \
-                       is not explicitly provided. The value is persisted to the profile \
-                       directory and restored on restart. Use search_stores to find a \
-                       store_id."
+        description = "Persist the default store across restarts. Use search_stores for its ID."
     )]
     async fn set_default_store(
         &self,
@@ -581,52 +511,13 @@ impl CartServer {
             read_only_hint = true,
             idempotent_hint = true
         ),
-        description = "Find products by name and get their EAN barcodes. Read-only. This is \
-                       how you get the `ean` that add_to_cart needs, so call it first when \
-                       the user names a product rather than a barcode. Results are specific \
-                       to the store. Price is regular. Discounts show online bundle totals in euro cents. Plussa requires membership. Set include_personal_offers for OmaPlussa. bestDeal estimates one EAN independently, without stacking. Compare totals for the packages needed. Empty personal offers may mean signed out."
+        description = "Search 1-8 distinct Finnish terms, 50 hits total. Retry only unfinishedQueries. Check isAvailable. Discounts are bundle cents. Plussa requires membership. bestDeal assumes one EAN without stacking. Shared personalOfferIndex means shared uses."
     )]
     async fn search_products(
         &self,
-        Parameters(arg): Parameters<SearchProductsArg>,
-    ) -> Result<Json<ProductSearchView>, ToolFailure> {
-        let store_id = self.resolve_store(arg.store_id)?;
-        let at = delivery_time(arg.delivery_at.as_deref())?;
-        let quantity = arg.quantity.unwrap_or(1);
-        if !(1..=999).contains(&quantity) {
-            return Err(ToolFailure("Use 1 to 999 packages.".into()));
-        }
-        let deadline = Instant::now() + Duration::from_secs(24);
-        let found = self
-            .catalog()
-            .search_products(&store_id, &arg.query, arg.limit)
-            .await
-            .map_err(to_tool_failure)?;
-        let (personal, unavailable) = self
-            .lookup_personal(
-                &store_id,
-                arg.include_personal_offers.unwrap_or(false),
-                deadline,
-            )
-            .await;
-        let mut view = Pricing {
-            store: &store_id,
-            at: at.unwrap_or_else(Timestamp::now),
-            personal: &personal,
-            quantity,
-        }
-        .search(found);
-        view.personal_offers_unavailable = unavailable;
-        if arg.offers_only.unwrap_or(false) {
-            view.results.retain(|p| {
-                if arg.quantity.is_some() {
-                    p.best_deal.is_some()
-                } else {
-                    !p.discounts.is_empty()
-                }
-            });
-        }
-        Ok(Json(view))
+        Parameters(args): Parameters<batch::Search>,
+    ) -> Result<Json<batch::Matches>, ToolFailure> {
+        self.batch_search(args).await.map(Json)
     }
 
     #[tool(
@@ -635,7 +526,7 @@ impl CartServer {
             read_only_hint = true,
             idempotent_hint = true
         ),
-        description = "Browse online store and Plussa deals. Default is featured plus category slugs. Ranks up to 12 promotions per page by percent saved, with one eligible package example per promotion. Never claim store-wide coverage. Check unresolvedGroups and nextOffset. Prices in cents cover the whole bundle. Plussa requires membership. Use get_personal_offers for OmaPlussa and search_products to compare exact quantities."
+        description = "Browse featured or category deals, up to 12 per page. One example per offer. Check nextOffset and unresolvedGroups. Prices in cents per bundle. Plussa requires membership. For OmaPlussa use get_personal_offers."
     )]
     async fn get_store_offers(
         &self,
@@ -679,16 +570,7 @@ impl CartServer {
             read_only_hint = true,
             idempotent_hint = true
         ),
-        description = "The account's personalised OmaPlussa-edut offers at a store: what \
-                       is on personal offer right now. Read-only. Every offer seen so \
-                       far already sat on the account's Plussa card, so redeeming one \
-                       was just buying a listed product -- pass an EAN whose \
-                       isAvailable is true to add_to_cart, same check search_products \
-                       needs. Check priceUnit: a price is often for several items \
-                       (e.g. \"3 kpl\"), not one. Time-limited: call this fresh each \
-                       time rather than caching the result. An anonymous session \
-                       returns an empty list rather than an error -- check \
-                       auth_status if that is not what you expected."
+        description = "Fetch current OmaPlussa offers. Check availability, priceUnit for bundle size, expiry and remaining uses. Empty can mean signed out. Check auth_status."
     )]
     async fn get_personal_offers(
         &self,
@@ -758,10 +640,7 @@ impl CartServer {
             read_only_hint = true,
             idempotent_hint = true
         ),
-        description = "List the account's past web orders, newest first. Read-only. Each \
-                       entry has the order's date, status, store and total, but not its \
-                       items: pass its orderId to get_order for those. Every order seen so \
-                       far was a home delivery or pickup order."
+        description = "List web orders newest first. Pass orderId to get_order for items."
     )]
     async fn list_orders(
         &self,
@@ -784,12 +663,7 @@ impl CartServer {
             read_only_hint = true,
             idempotent_hint = true
         ),
-        description = "Read one past web order with its items. Read-only. Omit order_id \
-                       for the newest order, which may still be undelivered: check \
-                       status. To order something again, pass the item's ean, amount and \
-                       unit to add_to_cart, plus localStoreId when the item has one. Add \
-                       it to the order's storeId. For any other store, check the product \
-                       there with search_products first."
+        description = "Read an order, defaulting to the newest. Check status and store. Reorder using EAN, amount, unit and any localStoreId. Recheck availability in a different store."
     )]
     async fn get_order(
         &self,
@@ -809,9 +683,7 @@ impl CartServer {
 
     #[tool(
         annotations(title = "Search stores", read_only_hint = true, idempotent_hint = true),
-        description = "Find K-Ruoka stores by name or place, and get the `store_id` every \
-                       other tool needs. Read-only. Check `isWebStore`: a store without an \
-                       online cart cannot be used by the other tools."
+        description = "Find store IDs by name or place. Only isWebStore=true supports online carts."
     )]
     async fn search_stores(
         &self,
@@ -827,10 +699,7 @@ impl CartServer {
 
     #[tool(
         annotations(title = "Read cart", read_only_hint = true, idempotent_hint = true),
-        description = "Read the K-Ruoka shopping cart for a store. Read-only and safe to call \
-                       anytime. This is also the ONLY way to learn the `itemId` values that \
-                       update_cart_item and remove_from_cart require, so call it first before \
-                       either of those."
+        description = "Read the cart and its itemId values for changes or removal. Check the account before writing."
     )]
     async fn get_cart(
         &self,
@@ -846,80 +715,66 @@ impl CartServer {
     }
 
     #[tool(
-        // Not destructive: setting a quantity only ever adds or adjusts one line.
-        annotations(title = "Add to cart", destructive_hint = false, idempotent_hint = true),
-        description = "Add a product to the cart by EAN barcode. Returns the updated cart. \
-                       `quantity` is the resulting amount, not an increment: calling this \
-                       twice with quantity 1 leaves 1 in the cart, not 2. To go from 2 to 3, \
-                       pass quantity 3 (or use update_cart_item)."
+        annotations(
+            title = "Set exact cart quantity",
+            destructive_hint = true,
+            idempotent_hint = true
+        ),
+        description = "Set an exact total by ean or item_id. Use item_id for existing lines and quantity 0 to remove. EAN requires positive quantity. Only ean accepts local_store_id and allow_substitutes."
     )]
-    async fn add_to_cart(
+    async fn set_cart_item(
         &self,
-        Parameters(arg): Parameters<AddArg>,
+        Parameters(args): Parameters<SetItem>,
     ) -> Result<Json<CartView>, ToolFailure> {
-        let store_id = self.resolve_store(arg.store_id)?;
+        let store = self.resolve_store(args.store_id)?;
+        if args.quantity > 999.0 {
+            return Err(ToolFailure("Quantity must not exceed 999.".into()));
+        }
         let _guard = self.writes.lock().await;
-        let basket = self
-            .cart()
-            .add(
-                &store_id,
-                &arg.ean,
-                arg.quantity.unwrap_or(1.0),
-                arg.unit.as_deref().unwrap_or(DEFAULT_UNIT),
-                arg.local_store_id,
-                arg.allow_substitutes.unwrap_or(true),
-            )
-            .await
-            .map_err(to_tool_failure)?;
+        let cart = self.cart();
+        let basket = match (args.ean, args.item_id) {
+            (Some(ean), None) => {
+                cart.add(
+                    &store,
+                    &ean,
+                    args.quantity,
+                    args.unit.as_deref().unwrap_or(DEFAULT_UNIT),
+                    args.local_store_id,
+                    args.allow_substitutes.unwrap_or(true),
+                )
+                .await
+            }
+            (None, Some(id))
+                if !id.trim().is_empty()
+                    && args.local_store_id.is_none()
+                    && args.allow_substitutes.is_none() =>
+            {
+                if args.quantity == 0.0 {
+                    cart.remove(&store, &id).await
+                } else {
+                    cart.set_amount(&store, &id, args.quantity, args.unit.as_deref())
+                        .await
+                }
+            }
+            _ => {
+                return Err(ToolFailure(
+                    "Supply either ean or item_id. Only ean accepts local_store_id and \
+                     allow_substitutes."
+                        .into(),
+                ));
+            }
+        }
+        .map_err(to_tool_failure)?;
         Ok(Json(basket.into()))
     }
 
     #[tool(
-        // Destructive: quantity 0 removes the item.
-        annotations(title = "Change quantity", idempotent_hint = true),
-        description = "Set the quantity of an item already in the cart. Takes the `itemId` \
-                       from get_cart, not an EAN. Setting quantity to 0 removes the item."
-    )]
-    async fn update_cart_item(
-        &self,
-        Parameters(arg): Parameters<UpdateArg>,
-    ) -> Result<Json<CartView>, ToolFailure> {
-        let store_id = self.resolve_store(arg.store_id)?;
-        let _guard = self.writes.lock().await;
-        let basket = self
-            .cart()
-            .set_amount(&store_id, &arg.item_id, arg.quantity, arg.unit.as_deref())
-            .await
-            .map_err(to_tool_failure)?;
-        Ok(Json(basket.into()))
-    }
-
-    #[tool(
-        annotations(title = "Remove from cart", idempotent_hint = true),
-        description = "Remove an item from the cart. Takes the `itemId` from get_cart, not \
-                       an EAN."
-    )]
-    async fn remove_from_cart(
-        &self,
-        Parameters(arg): Parameters<RemoveArg>,
-    ) -> Result<Json<CartView>, ToolFailure> {
-        let store_id = self.resolve_store(arg.store_id)?;
-        let _guard = self.writes.lock().await;
-        let basket = self
-            .cart()
-            .remove(&store_id, &arg.item_id)
-            .await
-            .map_err(to_tool_failure)?;
-        Ok(Json(basket.into()))
-    }
-
-    #[tool(
-        // The one genuinely destructive tool here. Checkout is out of scope, so this
-        // is as far as the damage can go, but it is still not undoable.
-        annotations(title = "Empty the cart", destructive_hint = true, idempotent_hint = true),
-        description = "Remove every item from the cart. This cannot be undone -- confirm with \
-                       the user before calling it. The cart itself and its settings survive; \
-                       only the items go."
+        annotations(
+            title = "Empty the cart",
+            destructive_hint = true,
+            idempotent_hint = true
+        ),
+        description = "Remove all items, keeping cart settings. Irreversible. Confirm with the user first."
     )]
     async fn clear_cart(
         &self,
@@ -937,10 +792,7 @@ impl CartServer {
 
     #[tool(
         annotations(title = "Check sign-in", read_only_hint = true, idempotent_hint = true),
-        description = "Check whether the stored K-Plussa session is still logged in. Cheap. \
-                       Worth calling first if a cart operation behaves unexpectedly, because \
-                       an anonymous session still returns a valid -- but wrong, and not the \
-                       account's -- cart rather than failing."
+        description = "Check sign-in. An anonymous cart can look valid even when it does not belong to the user."
     )]
     async fn auth_status(
         &self,
@@ -979,12 +831,36 @@ impl CartServer {
     }
 }
 
-#[tool_handler]
+#[tool_handler(router = self.tool_router)]
 #[expect(
     clippy::unused_async_trait_impl,
     reason = "the handler signatures come from #[tool_handler]"
 )]
 impl ServerHandler for CartServer {
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        let legacy = context
+            .protocol_version()
+            .is_some_and(|version| version < rmcp::model::ProtocolVersion::V_2025_06_18);
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        let mut response = self.tool_router.call(call).await?;
+        if let rmcp::model::CallToolResponse::Complete(result) = &mut response
+            && result.is_error != Some(true)
+            && result.structured_content.is_some()
+        {
+            if legacy {
+                result.structured_content = None;
+            } else {
+                // mcp-proxy expands blank text into another copy of the JSON.
+                result.content = vec![ContentBlock::text("See structuredContent.")];
+            }
+        }
+        Ok(response)
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             // Without this the server introduces itself as "rmcp" at rmcp's own version,
@@ -995,22 +871,10 @@ impl ServerHandler for CartServer {
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(
-                "Manages the shopping cart of one K-Ruoka (k-ruoka.fi) account.\n\n\
-             Every tool that operates on a store accepts a `store_id` (e.g. \"N137\"); a \
-             cart belongs to a store. Use `search_stores` to find one. Call \
-             `set_default_store` once to avoid repeating it on every subsequent call -- \
-             after that, tools will use the default when store_id is omitted. Products are \
-             added by EAN barcode, which `search_products` returns -- search in Finnish, \
-             since the catalogue is Finnish. `update_cart_item` and `remove_from_cart` \
-             instead take a basket `itemId`, which only exists once an item is in the cart \
-             and is NOT the EAN -- get it from `get_cart`. To reorder something \
-             the user bought before, find it with `list_orders` and `get_order`, then pass \
-             its EAN to `add_to_cart`.\n\n\
-             If `auth_status` says the session is not signed in, the cart reachable is an \
-             anonymous one rather than the user's. Call `start_login` and relay its \
-             instructions verbatim, then poll `login_status`. Credentials are never \
-             automated and this server never sees them.\n\n\
-             Checkout is deliberately not supported: nothing here can spend money.",
+                "Manage one K-Ruoka cart. Check auth_status before writing. If signed out, call start_login, relay its instructions verbatim and poll login_status. \
+                 Use search_stores to find a web store and set_default_store to omit store_id. Search in Finnish. \
+                 Use product EANs for new lines and itemId from get_cart for existing lines. These are different IDs. \
+                 Check the cart before retrying a write. Checkout is unsupported.",
             )
     }
 }

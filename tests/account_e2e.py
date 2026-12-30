@@ -79,7 +79,7 @@ class Server:
         res = self.call("tools/call", {"name": name, "arguments": args})["result"]
         if res.get("isError"):
             return {"__error__": res["content"][0]["text"]}
-        return res.get("structuredContent") or json.loads(res["content"][0]["text"])
+        return res["structuredContent"]
 
     def close(self):
         self.p.stdin.close()
@@ -154,7 +154,7 @@ check(
 check("same basket afterwards", after_term.get("basketId") == fp_before["basketId"])
 
 print("\n4. the write path reaches the account's basket")
-added = s.tool("add_to_cart", {"store_id": STORE, "ean": MARKER_EAN, "quantity": 1})
+added = s.tool("set_cart_item", {"store_id": STORE, "ean": MARKER_EAN, "quantity": 1})
 if "__error__" in added:
     check(f"add succeeded ({added['__error__']})", False)
     s.close()
@@ -176,7 +176,9 @@ if marker is None:
     print("  [FAIL] no marker to remove -- CHECK THE CART BY HAND")
     failures.append("nothing to remove")
 else:
-    removed = s.tool("remove_from_cart", {"store_id": STORE, "item_id": marker["itemId"]})
+    removed = s.tool(
+        "set_cart_item", {"store_id": STORE, "item_id": marker["itemId"], "quantity": 0}
+    )
     if "__error__" in removed:
         print(f"  [FAIL] REMOVAL FAILED: {removed['__error__']}")
         print(

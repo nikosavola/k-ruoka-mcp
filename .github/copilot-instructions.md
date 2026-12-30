@@ -15,9 +15,8 @@ for the full picture; this file is the subset relevant to reviewing a diff.
 - **The basket id is re-read on every write**, never cached. That is deliberate: the
   guards read the basket the write itself returned, so a stale cached id would pass the
   guard while mutating the wrong cart.
-- **`itemId` used interchangeably with EAN would be a real bug**, not a style nit: they
-  are different identifiers. `itemId` exists only once an item is in the cart;
-  `update_cart_item` / `remove_from_cart` take the cart's `item_id`; `add_to_cart` takes an EAN.
+- `set_cart_item` accepts either an EAN or an existing cart line's `item_id`.
+  Only `item_id` can remove a line. `ensure_cart_items` takes EANs and preserves larger totals.
 - **The browser profile directory is never deleted on failure**, including in recovery
   and retry paths. It holds a real login. A block should relaunch against the same profile;
   only an `AuthExpired` result should trigger re-login.

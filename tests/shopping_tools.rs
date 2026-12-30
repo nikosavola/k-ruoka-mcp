@@ -1,0 +1,309 @@
+mod support;
+
+use rmcp::model::CallToolRequestParams;
+use serde_json::{Value, json};
+use support::{BANANA, LOOSE_MINCE, MockApi, SALAD, STORE, call_tool, connect};
+
+fn check_result_fields(schema: &Value) {
+    match schema {
+        Value::Array(values) => values.iter().for_each(check_result_fields),
+        Value::Object(object) => {
+            if let Some(fields) = schema["properties"].as_object() {
+                for name in fields.keys() {
+                    assert!(!name.contains('_'), "Expected camelCase for {name}");
+                }
+            }
+            object.values().for_each(check_result_fields);
+        }
+        _ => {}
+    }
+}
+
+#[tokio::test]
+async fn routes_and_schema_limits() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let tools = client.list_all_tools().await?;
+    assert_eq!(tools.len(), 19);
+    for tool in &tools {
+        check_result_fields(&serde_json::to_value(tool.output_schema.as_ref().unwrap())?);
+    }
+    for name in [
+        "add_to_cart",
+        "add_to_cart_batch",
+        "update_cart_item",
+        "remove_from_cart",
+        "search_products_batch",
+    ] {
+        assert!(!tools.iter().any(|t| t.name == name));
+        assert!(
+            client
+                .call_tool(CallToolRequestParams::new(name))
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        tools
+            .iter()
+            .all(|t| t.annotations.as_ref().is_some_and(|a| a.title.is_some()))
+    );
+    let schema = |name| {
+        serde_json::to_value(&tools.iter().find(|t| t.name == name).unwrap().input_schema).unwrap()
+    };
+    let searches = &schema("search_products")["properties"]["queries"];
+    assert_eq!(searches["maxItems"], 8);
+    assert_eq!(searches["items"]["properties"]["limit"]["maximum"], 50);
+    let lines = &schema("ensure_cart_items")["properties"]["items"];
+    assert_eq!(lines["minItems"], 1);
+    assert_eq!(lines["maxItems"], 6);
+    let qty = &lines["items"]["properties"]["quantity"];
+    assert_eq!(qty["minimum"], 1);
+    assert_eq!(qty["maximum"], 999);
+    for (name, count) in [("set_cart_item", 2), ("compare_packages", 3)] {
+        let options = schema(name)["oneOf"].as_array().unwrap().clone();
+        assert_eq!(options.len(), count);
+        assert!(options.iter().all(|o| o["additionalProperties"] == true));
+    }
+    assert!(api.calls().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn keeps_structured_data_and_readable_failures() -> anyhow::Result<()> {
+    let (client, _) = connect(MockApi::new()).await?;
+    let params = CallToolRequestParams::new("get_cart")
+        .with_arguments(json!({"store_id":STORE}).as_object().unwrap().clone());
+    let result = client.call_tool(params).await?;
+    assert!(result.structured_content.unwrap()["items"].is_array());
+    assert_eq!(result.content.len(), 1);
+    assert_eq!(
+        result.content[0].as_text().unwrap().text,
+        "See structuredContent."
+    );
+    let error = client
+        .call_tool(CallToolRequestParams::new("get_cart"))
+        .await?;
+    assert_eq!(error.is_error, Some(true));
+    assert!(
+        error.content[0]
+            .as_text()
+            .unwrap()
+            .text
+            .contains("set_default_store")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn search_filters_per_term_and_shares_personal_offers() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let mut args = json!({"store_id":"N999","queries":[
+        {"query":"kahvi","quantity":1,"offers_only":true,"limit":8},
+        {"query":"suodatinkahvi","quantity":2,"offers_only":true}
+    ]});
+    let view = call_tool(&client, "search_products", args.clone())
+        .await
+        .unwrap();
+    assert_eq!(view["results"]["kahvi"]["results"], json!([]));
+    assert_eq!(
+        view["results"]["suodatinkahvi"]["results"][0]["bestDeal"]["totalCents"],
+        800
+    );
+    assert!(api.calls()[0].path.ends_with("limit=8"));
+    assert!(api.calls()[1].path.ends_with("limit=5"));
+    args["include_personal_offers"] = json!(true);
+    let view = call_tool(&client, "search_products", args).await.unwrap();
+    assert_eq!(
+        view["results"]["kahvi"]["results"][0]["bestDeal"]["source"],
+        "omaPlussa"
+    );
+    assert_eq!(api.calls().len(), 5);
+    assert_eq!(api.calls()[4].path, "/kr-api/tos-offers");
+    assert_eq!(view["unfinishedQueries"], json!([]));
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn search_preserves_history_and_query_keys() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let view = call_tool(
+        &client,
+        "search_products",
+        json!({"store_id":STORE,"queries":[{"query":"salaatti"}],"use_history":true}),
+    )
+    .await
+    .unwrap();
+    assert!(api.calls()[0].path.ends_with("limit=10"));
+    assert_eq!(view["purchasesByEan"], json!({(SALAD):1}));
+    assert_eq!(view["deliveredOrdersChecked"], 1);
+    assert_eq!(view["historyUnavailable"], false);
+    let recurring = call_tool(&client, "get_recurring_products", json!({"store_id":STORE}))
+        .await
+        .unwrap();
+    assert_eq!(recurring["deliveredOrdersChecked"], 1);
+    let view = call_tool(
+        &client,
+        "compare_packages",
+        json!({"store_id":STORE,"query":"jauheliha","reference_ean":"111","grams":600}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(view["reference"]["totalCents"], 1198);
+    assert_eq!(view["alternatives"][1]["savingsVsReferenceCents"], 99);
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejects_bad_requests_before_store_access() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    for queries in [
+        json!([]),
+        json!([{"query":" " }]),
+        json!([{"query":"a"},{"query":" a "}]),
+        json!([{"query":"a","limit":40},{"query":"b","limit":11}]),
+        json!([{"query":"a","quantity":0}]),
+        json!([{"query":"a","limit":0}]),
+        json!([{"query":"a","quantity":1000}]),
+        json!([{"query":"a","offersOnly":true}]),
+        json!(vec![json!({"query":"a"}); 9]),
+    ] {
+        assert!(
+            call_tool(
+                &client,
+                "search_products",
+                json!({"store_id":STORE,"queries":queries})
+            )
+            .await
+            .is_err()
+        );
+    }
+    for mut args in [
+        json!({"quantity":1}),
+        json!({"item_id":BANANA,"ean":BANANA,"quantity":1}),
+        json!({"ean":BANANA,"quantity":0}),
+        json!({"ean":BANANA,"quantity":1,"allowSubstitutes":false}),
+        json!({"ean":BANANA,"quantity":1000}),
+        json!({"item_id":BANANA,"quantity":-1}),
+        json!({"item_id":" ","quantity":1}),
+        json!({"item_id":BANANA,"quantity":1,"allow_substitutes":true}),
+        json!({"item_id":BANANA,"quantity":1,"local_store_id":STORE}),
+    ] {
+        args["store_id"] = json!(STORE);
+        assert!(call_tool(&client, "set_cart_item", args).await.is_err());
+    }
+    for args in [
+        json!({"store_id":STORE,"items":[{"ean":BANANA,"quantity":1,"allowSubstitutes":false}]}),
+        json!({"store_id":STORE,"items":[{"ean":BANANA,"quantity":1}],"allowSubstitutes":false}),
+    ] {
+        assert!(call_tool(&client, "ensure_cart_items", args).await.is_err());
+    }
+    assert!(api.calls().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn minimums_and_exact_changes_are_distinct() -> anyhow::Result<()> {
+    let (client, api) = connect(
+        MockApi::new()
+            .signed_in_as("Test", "User", "test@example.org")
+            .with_item(BANANA, 4.0, "kpl"),
+    )
+    .await?;
+    let args =
+        json!({"store_id":STORE,"items":[{"ean":BANANA,"quantity":2},{"ean":SALAD,"quantity":1}]});
+    for _ in 0..2 {
+        let receipt = call_tool(&client, "ensure_cart_items", args.clone())
+            .await
+            .unwrap();
+        assert_eq!(receipt["verifiedEans"], json!([BANANA, SALAD]));
+        assert_eq!(receipt["unverifiedEans"], json!([]));
+        assert_eq!(receipt.get("stoppedReason"), Some(&Value::Null));
+    }
+    assert_eq!(api.mutations().len(), 1);
+    let cart = call_tool(
+        &client,
+        "set_cart_item",
+        json!({"store_id":STORE,"ean":BANANA,"quantity":2}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        cart["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["ean"] == BANANA)
+            .unwrap()["amount"],
+        2.0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn updates_inherit_weight_and_allow_removal_by_item_id() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new().with_item(LOOSE_MINCE, 1.5, "kg")).await?;
+    for quantity in [0.75, 0.0] {
+        let cart = call_tool(
+            &client,
+            "set_cart_item",
+            json!({"store_id":STORE,"item_id":LOOSE_MINCE,"quantity":quantity}),
+        )
+        .await
+        .unwrap();
+        if quantity == 0.0 {
+            assert_eq!(cart["items"], json!([]));
+        } else {
+            assert_eq!(cart["items"][0]["unit"], "kg");
+        }
+    }
+    assert_eq!(
+        api.mutations()[0].body.as_ref().unwrap()[0]["value"],
+        json!({"amount":0.75,"unit":"kg"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn reports_unverified_batch_writes() -> anyhow::Result<()> {
+    let (client, _) = connect(
+        MockApi::new()
+            .signed_in_as("Test", "User", "test@example.org")
+            .deaf_to("ADD-ITEM"),
+    )
+    .await?;
+    let receipt = call_tool(
+        &client,
+        "ensure_cart_items",
+        json!({"store_id":STORE,"items":[{"ean":SALAD,"quantity":2}]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(receipt["unverifiedEans"], json!([SALAD]));
+    assert!(receipt["stoppedReason"].is_string());
+    Ok(())
+}
+
+#[tokio::test]
+async fn recipe_search_sends_each_result_once() -> anyhow::Result<()> {
+    let (client, _) = connect(MockApi::new()).await?;
+    let terms = ["salaatti", "banaani", "jauheliha"];
+    let args = json!({"store_id":STORE, "queries": terms.map(|query|json!({"query":query}))});
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("search_products")
+                .with_arguments(args.as_object().unwrap().clone()),
+        )
+        .await?;
+    assert_eq!(result.content.len(), 1);
+    assert_eq!(
+        result.content[0].as_text().unwrap().text,
+        "See structuredContent."
+    );
+    let data = result.structured_content.unwrap();
+    for term in terms {
+        assert!(data["results"][term]["results"].is_array());
+    }
+    Ok(())
+}
