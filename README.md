@@ -192,6 +192,8 @@ open validation questions, see [issue #51](https://github.com/nikosavola/k-ruoka
 | `auth_status(store_id?)` | Tells whether the saved session is still signed in. |
 | `start_login(port?)`, `login_status()`, `cancel_login()` | Sign in through the assistant. |
 
+Pass `{"queries":[{"query":"6410405082657","details":true}]}` to read the declarations for an exact barcode. Look under `results[ean].details` for ingredient text, origin, nutrition per stated basis, labels such as `freeOfGluten`, `freeOfLactose` or `vegan`, and separate `contains`, `mayContain` and `freeFrom` lists. Missing declarations mean unknown. A lactose-free product may still contain milk.
+
 Product search keeps the regular price. Set `include_personal_offers=true` to match OmaPlussa by EAN. A signed-out account can return an empty list. Set `delivery_at` to a future RFC3339 timestamp with an offset to check advertised validity. Prices are estimates. Plussa requires membership.
 
 For example, search for `kahvi` with `offers_only=true` and `limit=50`. The limit counts matching products. Search scans up to three pages of 50 per term within the shared time budget. Check `scannedHits` and `offersExhaustive` before saying there are no other offers. Add `quantity=2` to keep offers that save money on exactly two packs. `bestDeal.totalCents` includes regular-priced leftovers and assumes one pack if quantity is omitted. Compare each EAN separately. Products with the same `personalOfferIndex` share a limit within a response.

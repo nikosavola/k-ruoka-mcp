@@ -221,6 +221,7 @@ impl Pricing<'_> {
     pub fn search(&self, found: ProductSearchResponse) -> ProductSearchView {
         ProductSearchView {
             scanned_hits: found.result.len(),
+            details: None,
             offers_exhaustive: None,
             personal_offers_unavailable: None,
             total_hits: found.total_hits,
