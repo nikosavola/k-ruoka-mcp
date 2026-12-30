@@ -390,3 +390,65 @@ async fn product_declarations_are_bound_to_the_exact_barcode_and_store() -> anyh
     assert!(api.mutations().is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn preview_completes_shared_bundles_without_changing_the_cart() -> anyhow::Result<()> {
+    let mock = MockApi::new()
+        .signed_in_as("Test", "Shopper", "test@example.com")
+        .with_item(SALAD, 1.0, "kpl");
+    let (client, api) = connect(mock).await?;
+    let args = json!({"store_id": STORE, "minimums":[{"ean":SALAD,"quantity":1},{"ean":BANANA,"quantity":1}]});
+    let view = call_tool(&client, "get_cart", args.clone()).await.unwrap();
+    assert_eq!(view["items"].as_array().unwrap().len(), 1);
+    let price = &view["estimate"];
+    assert_eq!(price["current"]["totalCents"], 500);
+    assert_eq!(price["projected"]["totalCents"], 800);
+    assert_eq!(price["additionalCents"], 300);
+    let deal = &price["projected"]["applied"][0];
+    assert_eq!(deal["assumesMixAndMatch"], true);
+    assert_eq!(deal["eans"], json!([BANANA, SALAD]));
+    assert_eq!(deal["source"], "plussa");
+    assert_eq!(api.calls().len(), 4);
+    let mut later = args;
+    later["delivery_at"] = json!("2091-01-01T10:00:00+02:00");
+    let view = call_tool(&client, "get_cart", later).await.unwrap();
+    assert_eq!(view["estimate"]["additionalCents"], 500);
+    assert!(api.mutations().is_empty());
+    assert_eq!(api.items(), vec![(SALAD.to_owned(), 1.0, "kpl".to_owned())]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn preview_rejects_unverified_prices_and_preserves_larger_quantities() -> anyhow::Result<()> {
+    let signed = || MockApi::new().signed_in_as("Test", "Shopper", "test@example.com");
+    let args = json!({"store_id":STORE,"minimums":[{"ean":SALAD,"quantity":1}]});
+    for mock in [
+        MockApi::new(),
+        signed().with_item(BANANA, 0.5, "kg"),
+        signed().with_item(BANANA, 1.5, "kpl"),
+        signed()
+            .with_item(SALAD, 1.0, "kpl")
+            .with_item(SALAD, 1.0, "kpl"),
+        signed().with_item(support::LOCAL_BREAD, 1.0, "kpl"),
+    ] {
+        let (client, api) = connect(mock).await?;
+        assert!(call_tool(&client, "get_cart", args.clone()).await.is_err());
+        assert!(api.mutations().is_empty());
+    }
+    let mut changing = signed().with_item(SALAD, 1.0, "kpl");
+    changing.change_cart_on_lookup = true;
+    let (client, api) = connect(changing).await?;
+    assert!(
+        call_tool(&client, "get_cart", args.clone())
+            .await
+            .unwrap_err()
+            .contains("Cart changed")
+    );
+    assert!(api.mutations().is_empty());
+    let (client, api) = connect(signed().with_item(SALAD, 3.0, "kpl")).await?;
+    let view = call_tool(&client, "get_cart", args).await.unwrap();
+    assert_eq!(view["estimate"]["additionalCents"], 0);
+    assert_eq!(view["estimate"]["projected"]["totalCents"], 1300);
+    assert!(api.mutations().is_empty());
+    Ok(())
+}

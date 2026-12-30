@@ -69,9 +69,9 @@ pub struct Batch {
 #[schemars(inline)]
 pub struct Line {
     #[schemars(regex(pattern = r"^([0-9]{8}|[0-9]{12,14})$"))]
-    ean: String,
+    pub(super) ean: String,
     #[schemars(range(min = 1, max = 999))]
-    quantity: u16,
+    pub(super) quantity: u16,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -84,6 +84,20 @@ pub struct Outcome {
 
 pub(super) fn valid_ean(ean: &str) -> bool {
     matches!(ean.len(), 8 | 12..=14) && ean.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub(super) fn validate_lines(lines: &[Line], max: usize) -> Result<(), ToolFailure> {
+    let mut seen = HashSet::new();
+    if !(1..=max).contains(&lines.len())
+        || lines.iter().any(|line| {
+            !(1..=999).contains(&line.quantity) || !valid_ean(&line.ean) || !seen.insert(&line.ean)
+        })
+    {
+        return Err(ToolFailure(format!(
+            "Use 1 to {max} distinct numeric EANs and positive whole package totals up to 999."
+        )));
+    }
+    Ok(())
 }
 
 impl SearchTerm {
@@ -333,19 +347,7 @@ impl CartServer {
 
     pub(super) async fn batch_add(&self, args: Batch) -> Result<Outcome, ToolFailure> {
         let store = self.resolve_store(args.store_id)?;
-        let mut seen = HashSet::new();
-        if !(1..=6).contains(&args.items.len())
-            || args.items.iter().any(|line| {
-                !(1..=999).contains(&line.quantity)
-                    || !valid_ean(&line.ean)
-                    || !seen.insert(&line.ean)
-            })
-        {
-            return Err(ToolFailure(
-                "Use 1 to 6 distinct numeric EANs and positive whole package totals up to 999."
-                    .into(),
-            ));
-        }
+        validate_lines(&args.items, 6)?;
         tokio::time::timeout(
             Duration::from_secs(18),
             self.validate_packages(&store, &args.items),
