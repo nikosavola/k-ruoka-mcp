@@ -18,7 +18,7 @@ pub enum Source {
     OmaPlussa,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Discount {
     pub source: Source,
@@ -34,6 +34,24 @@ pub struct Discount {
     /// Alternatives sharing this index draw on one allowance in this response.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub personal_offer_index: Option<usize>,
+    #[serde(skip)]
+    pub(crate) campaign: Option<CampaignKey>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CampaignKey {
+    source: String,
+    id: String,
+    store_id: Option<String>,
+    start: String,
+}
+
+impl Discount {
+    pub(crate) fn bundles(&self, quantity: u32) -> u32 {
+        let size = u32::from(self.bundle_size);
+        (quantity.min(self.max_items.unwrap_or(u32::MAX)) / size)
+            .min(self.remaining_redemptions.unwrap_or(u32::MAX))
+    }
 }
 
 #[derive(Deserialize)]
@@ -70,6 +88,25 @@ pub(crate) fn cents(price: f64) -> Option<u32> {
     Some(scaled.round() as u32)
 }
 
+fn campaign_key(raw: &serde_json::Value, start: String) -> Option<CampaignKey> {
+    let field = |key: &str| {
+        raw[key]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+    };
+    Some(CampaignKey {
+        source: field("discountSource")?,
+        id: field("campaignId")?,
+        store_id: if raw["storeCampaignId"].is_null() {
+            None
+        } else {
+            Some(field("storeCampaignId")?)
+        },
+        start,
+    })
+}
+
 fn campaign(raw: &serde_json::Value, batch: bool, at: Timestamp) -> Option<Discount> {
     // An unfamiliar promotion must not break normal product searches or cart preflight.
     let offer = Campaign::deserialize(raw).ok()?;
@@ -98,6 +135,7 @@ fn campaign(raw: &serde_json::Value, batch: bool, at: Timestamp) -> Option<Disco
         remaining_redemptions: None,
         max_items: offer.max_items,
         personal_offer_index: None,
+        campaign: campaign_key(raw, offer.start_date),
     })
 }
 
@@ -144,6 +182,7 @@ fn personal(offer: &PersonalOffer, index: usize, ean: &str, at: Timestamp) -> Op
         remaining_redemptions: offer.remaining_quantity,
         max_items: None,
         personal_offer_index: Some(index),
+        campaign: None,
     })
 }
 
@@ -153,9 +192,7 @@ fn cheapest(deals: &[Discount], normal: u32, quantity: u16) -> Option<Estimate> 
         .iter()
         .enumerate()
         .filter_map(|(index, deal)| {
-            let bundles = u32::from(quantity / deal.bundle_size)
-                .min(deal.remaining_redemptions.unwrap_or(u32::MAX))
-                .min(deal.max_items.unwrap_or(u32::MAX) / u32::from(deal.bundle_size));
+            let bundles = deal.bundles(u32::from(quantity));
             if bundles == 0 {
                 return None;
             }
@@ -181,7 +218,7 @@ pub(crate) struct Pricing<'a> {
 }
 
 impl Pricing<'_> {
-    pub(crate) fn product(&self, p: SearchProduct) -> ProductView {
+    pub(crate) fn eligible_offers(&self, p: &SearchProduct) -> Vec<Discount> {
         let eligible = p.is_packaged_at(self.store)
             && !p.ean.is_empty()
             && p.ean.bytes().all(|b| b.is_ascii_digit());
@@ -205,6 +242,11 @@ impl Pricing<'_> {
                     .filter_map(|(i, o)| personal(o, i, &p.ean, self.at)),
             );
         }
+        deals
+    }
+
+    pub(crate) fn product(&self, p: SearchProduct) -> ProductView {
+        let mut deals = self.eligible_offers(&p);
         let mut view = ProductView::from(p);
         if !deals.is_empty()
             && let Some(normal) = view.price.and_then(cents)

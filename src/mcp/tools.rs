@@ -2,6 +2,7 @@
 
 mod batch;
 mod packages;
+mod quote;
 mod recurring;
 use crate::types::PersonalOffer;
 use jiff::Timestamp;
@@ -39,7 +40,7 @@ const STORE_ID_DESC: &str = "Store ID from search_stores.";
 const STORE_ID_OPT_DESC: &str = "Omit to use the default store.";
 
 /// Used by tools whose only argument is a store id that may fall back to the default
-/// (e.g. `get_cart` and `list_shopping_lists`).
+/// (e.g. `list_shopping_lists`).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct StoreArg {
     #[schemars(description = STORE_ID_OPT_DESC)]
@@ -687,19 +688,13 @@ impl CartServer {
 
     #[tool(
         annotations(title = "Read cart", read_only_hint = true, idempotent_hint = true),
-        description = "Read the cart and its itemId values for changes or removal. Check the account before writing."
+        description = "Read cart itemId values and check account before writes. Optional minimums preview ensure_cart_items without writing. Estimated package prices only. Mixed bundles and Plussa eligibility need checkout confirmation."
     )]
     async fn get_cart(
         &self,
-        Parameters(StoreArg { store_id }): Parameters<StoreArg>,
-    ) -> Result<Json<CartView>, ToolFailure> {
-        let store_id = self.resolve_store(store_id)?;
-        let basket = self
-            .cart()
-            .active(&store_id)
-            .await
-            .map_err(to_tool_failure)?;
-        Ok(Json(basket.into()))
+        Parameters(args): Parameters<quote::Request>,
+    ) -> Result<Json<quote::View>, ToolFailure> {
+        self.read_cart(args).await.map(Json)
     }
 
     #[tool(

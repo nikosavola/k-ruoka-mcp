@@ -115,6 +115,7 @@ struct State {
 pub struct MockApi {
     pub delay: std::time::Duration,
     pub lose_patch_response: bool,
+    pub change_cart_on_lookup: bool,
     state: Arc<Mutex<State>>,
 }
 
@@ -630,6 +631,9 @@ impl KrApi for MockApi {
             return Err(mock_failure(kind));
         }
 
+        if self.change_cart_on_lookup && path.starts_with("/kr-api/v4/products/") {
+            state.items[0].2 += 1.0;
+        }
         if let Some(response) = canned_response(path, body) {
             return Ok(response);
         }

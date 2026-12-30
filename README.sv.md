@@ -158,7 +158,7 @@ För fjärrklienter, se [Streamable HTTP i den engelska guiden](README.md#remote
 | `set_default_store(store_id)` | Sparar butiken som används när ett anrop saknar `store_id`. Den finns kvar efter omstart. |
 | `search_products(queries, store_id?, use_history?, include_personal_offers?, delivery_at?)` | Söker med upp till åtta finska sökord. Med `use_history=true` visas hur ofta varorna ingick i upp till fem levererade beställningar från butiken bland kontots tolv senaste beställningar. Upprepa bara sökningarna i `unfinishedQueries`. |
 | `compare_packages(query, reference_ean, grams?, millilitres?, from_cart?, store_id?, delivery_at?, include_personal_offers?)` | Jämför priset för hela förpackningar. Ange gram, milliliter eller from_cart=true för mängden på en rad i varukorgen. Visar högst fem billigare alternativ med samma kategori och ingrediens-ID bland de första 50 träffarna. Kontrollera innehåll och kostkrav. Besparingen anges i cent och förutsätter Plussa-medlemskap. Varukorgen ändras inte. |
-| `get_cart(store_id?)` | Läser korgen, med varje varas `itemId`. |
+| `get_cart(store_id?, minimums?, include_personal_offers?, delivery_at?)` | Visar varukorgen och varornas id. Med `minimums` kan du uppskatta priset utan att ändra varukorgen. |
 | `set_cart_item(quantity, ean?, item_id?, store_id?, unit?, local_store_id?, allow_substitutes?)` | Anger exakt mängd via EAN eller varukorgens rad-ID. Noll tar bort raden om du anger radens ID. |
 | `ensure_cart_items(items, store_id?)` | Fyller på den inloggade kundens varukorg med upp till sex varor. Ange `ean` och önskat minsta antal `quantity` per vara. Kontrollera `unverifiedEans` och `stoppedReason`. Servern kontrollerar tillgängligheten och godtar bara styckevaror som inte är butiksspecifika. Nya varor får inte ersättas. |
 | `clear_cart(store_id?)` | Tömmer korgen. Det går inte att ångra. |
@@ -177,6 +177,10 @@ Produktsökningen visar ordinarie pris. Ange `include_personal_offers=true` för
 Ange en exakt EAN-kod, till exempel `{"queries":[{"query":"6410405082657","details":true}]}`. I `results[ean].details` finns ingredienser, ursprung, näringsvärden och märkningar. Allergener redovisas separat i `contains`, `mayContain` och `freeFrom`. Saknade uppgifter betyder att det är okänt om produkten passar en viss kost.
 
 Sök till exempel på `kahvi` med `offers_only=true` och `limit=50`. Fältet `scannedHits` visar hur många produkter som kontrollerades. Ange `quantity=2` för att se erbjudanden som ger rabatt på exakt två paket. Totalpriset `bestDeal.totalCents` omfattar även paket till ordinarie pris. Om mängden saknas räknar vi med ett paket. Jämför varje produkt för sig. Produkter med samma `personalOfferIndex` i ett svar delar på samma gräns. Sökningen går igenom högst tre sidor med 50 produkter per sökord. Om `offersExhaustive` är falskt kan det finnas fler erbjudanden.
+
+För att uppskatta merkostnaden kan du ange `{"minimums":[{"ean":"6410405082657","quantity":2}],"include_personal_offers":true}` i `get_cart`. Om det redan finns en förpackning i korgen räknas en till med. Större mängder lämnas orörda. Den inloggade kundens korg och förslaget får tillsammans omfatta högst 20 olika förpackade varor med fast pris. Butiksspecifika varor stöds inte.
+
+Fältet `estimate.additionalCents` visar prisskillnaden i cent utan leveransavgifter. Beräkningen använder ett erbjudande per streckkod och tar hänsyn till gemensamma köpgränser. Begränsade förmåner tilldelas de dyraste förpackningarna först. För allmänna kampanjer antas hela kvoten finnas kvar. Om `assumesMixAndMatch` är sant bygger priset på att olika varor i samma kampanj kan kombineras. Kontrollera priset i kassan.
 
 En korg hör till en butik, så korgverktygen behöver ett `store_id`. Till exempel är `N137`
 K-Citymarket Helsinki Ruoholahti. Oftast hittar assistenten en butik med `search_stores`,
