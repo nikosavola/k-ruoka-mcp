@@ -29,7 +29,7 @@ use crate::browser::store_offers::{StoreOffers, browse};
 use crate::login_flow::{LoginFlow, LoginProgress};
 use crate::types::{
     CartView, DEFAULT_UNIT, OrderListView, OrderSummaryView, OrderView, PersonalOffersView,
-    ProductSearchView, ShoppingListView, ShoppingListsView, StoreSearchView,
+    ShoppingListView, ShoppingListsView, StoreSearchView,
 };
 
 /// Used on argument structs where the caller must always supply a store id.
@@ -231,18 +231,6 @@ pub struct CartServer {
     /// contexts that have no real profile directory.
     store_path: Option<Arc<PathBuf>>,
     tool_router: ToolRouter<Self>,
-}
-
-fn filter_offers(view: &mut ProductSearchView, offers_only: Option<bool>, quantity: Option<u16>) {
-    if offers_only == Some(true) {
-        view.results.retain(|p| {
-            if quantity.is_some() {
-                p.best_deal.is_some()
-            } else {
-                !p.discounts.is_empty()
-            }
-        });
-    }
 }
 
 fn delivery_time(value: Option<&str>) -> Result<Option<Timestamp>, ToolFailure> {
@@ -511,7 +499,7 @@ impl CartServer {
             read_only_hint = true,
             idempotent_hint = true
         ),
-        description = "Search 1-8 distinct Finnish terms, 50 hits total. Retry only unfinishedQueries. Check isAvailable. Discounts are bundle cents. Plussa requires membership. bestDeal assumes one EAN without stacking. Shared personalOfferIndex means shared uses."
+        description = "Search 1-8 distinct Finnish terms, 50 hits total. Retry only unfinishedQueries. offersExhaustive=false means a partial offer list. Check isAvailable. Discounts are bundle cents. Plussa requires membership. bestDeal assumes one EAN without stacking. Shared personalOfferIndex means shared uses."
     )]
     async fn search_products(
         &self,

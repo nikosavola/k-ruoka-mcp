@@ -369,8 +369,10 @@ mod tests {
                     "unitPrice":{"unit":"l","contentSize":1}}}}
             }})
         };
-        let found: ProductSearchResponse =
-            serde_json::from_value(json!({"result":[pack("111",4.0),pack("222",5.0)]})).unwrap();
+        let found: ProductSearchResponse = serde_json::from_value(
+            json!({"totalHits":2,"result":[pack("111",4.0),pack("222",5.0)]}),
+        )
+        .unwrap();
         let cart:Basket=serde_json::from_value(json!({
             "id":"cart","store":{"id":"N1"},"userInfo":{"firstName":"Test"},
             "items":[{"ean":"111","id":"a","productDetails":{"attributes":{}},"amountInfo":{"amount":1,"unit":"kpl"},

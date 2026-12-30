@@ -174,7 +174,7 @@ För fjärrklienter, se [Streamable HTTP i den engelska guiden](README.md#remote
 
 Produktsökningen visar ordinarie pris. Ange `include_personal_offers=true` för att matcha OmaPlussa-erbjudanden med EAN-koder. Listan kan vara tom om du är utloggad. Ange en framtida leveranstid i `delivery_at` i RFC3339-format med tidszon. Priserna är uppskattningar. Plussa-priser kräver medlemskap.
 
-Sök till exempel på `kahvi` med `offers_only=true` och `limit=50`. Fältet `scannedHits` visar hur många produkter som kontrollerades. Ange `quantity=2` för att se erbjudanden som ger rabatt på exakt två paket. Totalpriset `bestDeal.totalCents` omfattar även paket till ordinarie pris. Om mängden saknas räknar vi med ett paket. Jämför varje produkt för sig. Produkter med samma `personalOfferIndex` i ett svar delar på samma gräns.
+Sök till exempel på `kahvi` med `offers_only=true` och `limit=50`. Fältet `scannedHits` visar hur många produkter som kontrollerades. Ange `quantity=2` för att se erbjudanden som ger rabatt på exakt två paket. Totalpriset `bestDeal.totalCents` omfattar även paket till ordinarie pris. Om mängden saknas räknar vi med ett paket. Jämför varje produkt för sig. Produkter med samma `personalOfferIndex` i ett svar delar på samma gräns. Sökningen går igenom högst tre sidor med 50 produkter per sökord. Om `offersExhaustive` är falskt kan det finnas fler erbjudanden.
 
 En korg hör till en butik, så korgverktygen behöver ett `store_id`. Till exempel är `N137`
 K-Citymarket Helsinki Ruoholahti. Oftast hittar assistenten en butik med `search_stores`,

@@ -9,7 +9,7 @@ use crate::types::{ProductSearchResponse, StoreSearchResponse};
 
 /// Keeps one response from being large enough to swamp a model's context. The API's own
 /// default is 48; the tools cap at this.
-const MAX_LIMIT: u32 = 50;
+pub(crate) const MAX_LIMIT: u32 = 50;
 const DEFAULT_LIMIT: u32 = 10;
 
 pub struct Catalog<'a> {
@@ -32,6 +32,17 @@ impl<'a> Catalog<'a> {
         query: &str,
         limit: Option<u32>,
     ) -> Result<ProductSearchResponse, ApiError> {
+        self.product_page(store_id, query, 0, clamp_limit(limit))
+            .await
+    }
+
+    pub(crate) async fn product_page(
+        &self,
+        store_id: &str,
+        query: &str,
+        offset: u32,
+        limit: u32,
+    ) -> Result<ProductSearchResponse, ApiError> {
         let query = query.trim();
         if query.is_empty() {
             return Err(ApiError::InvalidRequest(
@@ -39,9 +50,8 @@ impl<'a> Catalog<'a> {
                     .to_string(),
             ));
         }
-        let limit = clamp_limit(limit);
         let path = format!(
-            "/kr-api/v2/product-search/{}?language=fi&storeId={}&offset=0&limit={limit}",
+            "/kr-api/v2/product-search/{}?language=fi&storeId={}&offset={offset}&limit={limit}",
             percent_encode(query),
             percent_encode(store_id),
         );

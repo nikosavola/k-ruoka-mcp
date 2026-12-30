@@ -109,8 +109,8 @@ async fn search_filters_per_term_and_shares_personal_offers() -> anyhow::Result<
         view["results"]["suodatinkahvi"]["results"][0]["bestDeal"]["totalCents"],
         800
     );
-    assert!(api.calls()[0].path.ends_with("limit=8"));
-    assert!(api.calls()[1].path.ends_with("limit=5"));
+    assert!(api.calls()[0].path.ends_with("limit=50"));
+    assert!(api.calls()[1].path.ends_with("limit=50"));
     args["include_personal_offers"] = json!(true);
     let view = call_tool(&client, "search_products", args).await.unwrap();
     assert_eq!(
@@ -304,6 +304,46 @@ async fn recipe_search_sends_each_result_once() -> anyhow::Result<()> {
     let data = result.structured_content.unwrap();
     for term in terms {
         assert!(data["results"][term]["results"].is_array());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn incomplete_responses_cannot_prove_there_are_no_offers() -> anyhow::Result<()> {
+    let (client, _) = connect(MockApi::new()).await?;
+    for term in ["missingHits", "missingTotal"] {
+        let args = json!({"store_id": STORE, "queries":[{"query":term,"offers_only":true}]});
+        assert!(call_tool(&client, "search_products", args).await.is_err());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn offers_fill_the_requested_limit_and_report_incomplete_scans() -> anyhow::Result<()> {
+    for (term, limit, hits, scanned, exhaustive) in [
+        ("empty", 1, 0, 0, true),
+        ("paged", 1, 1, 50, false),
+        ("paged", 2, 2, 52, false),
+        ("paged", 3, 3, 52, true),
+        ("moving", 4, 3, 53, false),
+        ("repeat", 4, 1, 100, false),
+        ("long", 4, 3, 150, false),
+    ] {
+        let (client, api) = connect(MockApi::new()).await?;
+        let response = call_tool(
+            &client,
+            "search_products",
+            json!({
+                "store_id": STORE, "queries":[{"query":term,"limit":limit,"offers_only":true}]
+            }),
+        )
+        .await
+        .unwrap();
+        let view = &response["results"][term];
+        assert_eq!(view["results"].as_array().unwrap().len(), hits);
+        assert_eq!(view["scannedHits"], scanned);
+        assert_eq!(view["offersExhaustive"], exhaustive);
+        assert!(api.mutations().is_empty());
     }
     Ok(())
 }

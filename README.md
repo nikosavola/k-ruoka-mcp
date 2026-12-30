@@ -194,7 +194,7 @@ open validation questions, see [issue #51](https://github.com/nikosavola/k-ruoka
 
 Product search keeps the regular price. Set `include_personal_offers=true` to match OmaPlussa by EAN. A signed-out account can return an empty list. Set `delivery_at` to a future RFC3339 timestamp with an offset to check advertised validity. Prices are estimates. Plussa requires membership.
 
-For example, search for `kahvi` with `offers_only=true` and `limit=50`. Only the first `scannedHits` products were checked. Add `quantity=2` to keep offers that save money on exactly two packs. `bestDeal.totalCents` includes regular-priced leftovers and assumes one pack if quantity is omitted. Compare each EAN separately. Products with the same `personalOfferIndex` share a limit within a response.
+For example, search for `kahvi` with `offers_only=true` and `limit=50`. The limit counts matching products. Search scans up to three pages of 50 per term within the shared time budget. Check `scannedHits` and `offersExhaustive` before saying there are no other offers. Add `quantity=2` to keep offers that save money on exactly two packs. `bestDeal.totalCents` includes regular-priced leftovers and assumes one pack if quantity is omitted. Compare each EAN separately. Products with the same `personalOfferIndex` share a limit within a response.
 
 A cart belongs to a store, so the cart tools need a `store_id`. For example, `N137` is
 K-Citymarket Helsinki Ruoholahti. A typical session finds a store with `search_stores`,
