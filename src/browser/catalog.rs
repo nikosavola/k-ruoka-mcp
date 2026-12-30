@@ -5,7 +5,7 @@
 //! caller otherwise has no way to obtain.
 
 use crate::browser::session::{ApiError, KrApi};
-use crate::types::{ProductSearchResponse, StoreSearchResponse};
+use crate::types::{ProductHit, ProductSearchResponse, StoreSearchResponse};
 
 /// Keeps one response from being large enough to swamp a model's context. The API's own
 /// default is 48; the tools cap at this.
@@ -58,6 +58,33 @@ impl<'a> Catalog<'a> {
         let value = self.api.call("POST", &path, None).await?;
         serde_json::from_value(value)
             .map_err(|e| ApiError::Other(anyhow::anyhow!("unexpected product-search shape: {e}")))
+    }
+
+    pub(crate) async fn product(
+        &self,
+        store: &str,
+        ean: &str,
+    ) -> Result<(ProductHit, serde_json::Value), ApiError> {
+        let path = format!(
+            "/kr-api/v4/products/{}?storeId={}",
+            percent_encode(ean),
+            percent_encode(store)
+        );
+        let mut value = self.api.call("GET", &path, None).await?;
+        let attributes = value
+            .pointer_mut("/product/productAttributes")
+            .map(serde_json::Value::take)
+            .unwrap_or_default();
+        let hit: ProductHit = serde_json::from_value(value)
+            .map_err(|e| ApiError::Other(anyhow::anyhow!("unexpected product shape: {e}")))?;
+        if hit.product.ean != ean
+            || hit.product.store.as_ref().and_then(|s| s.id.as_deref()) != Some(store)
+        {
+            return Err(ApiError::InvalidRequest(format!(
+                "Cannot verify product {ean} at {store}."
+            )));
+        }
+        Ok((hit, attributes))
     }
 
     /// Search stores by name or place.

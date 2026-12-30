@@ -6,6 +6,7 @@
 //! so a K-Ruoka deploy that adds or drops a field degrades the output rather
 //! than failing the call.
 
+pub mod details;
 pub mod discounts;
 
 use schemars::JsonSchema;
@@ -409,6 +410,8 @@ pub struct UnitPrice {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProductSearchView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<details::ProductFacts>,
     pub scanned_hits: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offers_exhaustive: Option<bool>,
@@ -450,6 +453,7 @@ impl From<ProductSearchResponse> for ProductSearchView {
     fn from(r: ProductSearchResponse) -> Self {
         Self {
             scanned_hits: r.result.len(),
+            details: None,
             offers_exhaustive: None,
             personal_offers_unavailable: None,
             total_hits: r.total_hits,

@@ -382,7 +382,37 @@ fn sample_product(ean: &str) -> Value {
     }}}})
 }
 
+fn product_details(ean: &str) -> Value {
+    let mut hit = sample_product(ean);
+    if ean == PHANTOM {
+        hit["product"]["ean"] = json!(SALAD);
+    }
+    if ean == LOCAL_BREAD {
+        hit["product"]["store"]["isLocal"] = json!(true);
+    }
+    hit["product"]["productAttributes"] = match ean {
+        SALAD => json!({
+            "ean":ean, "productContents":{"fi":"Maito, kaura","en":"Milk, oat"},
+            "localizedAllergens":{"contains":{"fi":["Maito"]},"mayContain":{"en":["Nuts"]},"freeFrom":{"fi":[]}},
+            "origin":{"countryOfOrigin":"fi"},
+            "localizedNutritionalAttributes":[{"attribute":"freeOfLactose"}],
+            "nutritionalContents":[{"basis":{"fi":"100 g"},"nutrients":{"energyKcal":46,"protein":{"amount":3.1}}}],
+            "contactInformation":"ignored"
+        }),
+        LOOSE_MINCE => json!({"ean":SALAD}),
+        BANANA => json!({"ean":ean,"responsibility":[{"name":"vegan"}]}),
+        _ => json!({"ean":ean}),
+    };
+    hit
+}
+
 fn package_lookup(path: &str) -> Option<Value> {
+    if let Some((ean, _)) = path
+        .strip_prefix("/kr-api/v4/products/")
+        .and_then(|p| p.split_once('?'))
+    {
+        return Some(product_details(ean));
+    }
     if let Some(page) = paged_offers(path) {
         return Some(page);
     }

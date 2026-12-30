@@ -7,6 +7,9 @@ use tokio::time::{Instant, timeout_at};
 
 use super::{CartServer, ToolFailure, delivery_time, to_tool_failure};
 use crate::browser::catalog::{Catalog, MAX_LIMIT};
+use crate::browser::session::ApiError;
+use crate::types::ProductSearchResponse;
+use crate::types::details::ProductFacts;
 use crate::types::discounts::Pricing;
 use crate::types::{AmountInfo, Basket, BasketEvent, DEFAULT_UNIT, NewItem, ProductSearchView};
 use jiff::Timestamp;
@@ -39,6 +42,8 @@ pub struct SearchTerm {
     quantity: Option<u16>,
     /// Filter hits to offers. With quantity, require actual savings.
     offers_only: Option<bool>,
+    /// Exact EAN only. Fetch ingredients, allergens, labels, origin and nutrition. Missing declarations are unknown.
+    details: Option<bool>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -77,7 +82,50 @@ pub struct Outcome {
     stopped_reason: Option<String>,
 }
 
+pub(super) fn valid_ean(ean: &str) -> bool {
+    matches!(ean.len(), 8 | 12..=14) && ean.bytes().all(|b| b.is_ascii_digit())
+}
+
 impl SearchTerm {
+    fn limit(&self, default: u32) -> u32 {
+        self.limit.unwrap_or(if self.details == Some(true) {
+            1
+        } else {
+            default
+        })
+    }
+
+    async fn lookup(
+        &self,
+        catalog: &Catalog<'_>,
+        store: &str,
+        limit: u32,
+    ) -> Result<(ProductSearchResponse, Option<ProductFacts>), ApiError> {
+        let query = self.query.trim();
+        if self.details == Some(true) {
+            let (hit, attrs) = catalog.product(store, query).await?;
+            let facts = ProductFacts::parse(&attrs, query).ok_or_else(|| {
+                ApiError::InvalidRequest(format!("No verified product details for {query}."))
+            })?;
+            return Ok((
+                ProductSearchResponse {
+                    result: vec![hit],
+                    total_hits: 1,
+                },
+                Some(facts),
+            ));
+        }
+        let scan = if self.offers_only == Some(true) {
+            MAX_LIMIT
+        } else {
+            limit
+        };
+        Ok((
+            catalog.search_products(store, query, Some(scan)).await?,
+            None,
+        ))
+    }
+
     async fn offers(
         &self,
         catalog: &Catalog<'_>,
@@ -146,10 +194,17 @@ impl CartServer {
         let mut budget = 50;
         let mut seen = HashSet::new();
         for q in &args.queries {
-            let limit = q.limit.unwrap_or(default_limit);
+            let limit = q.limit(default_limit);
             if !(1..=999).contains(&q.quantity.unwrap_or(1)) || !(1..=budget).contains(&limit) {
                 return Err(ToolFailure(
                     "Use 1-999 packages and 1-50 hits per query, at most 50 hits in total.".into(),
+                ));
+            }
+            if q.details == Some(true)
+                && (!valid_ean(q.query.trim()) || q.offers_only == Some(true) || limit != 1)
+            {
+                return Err(ToolFailure(
+                    "For details use one exact EAN per query, omit offers_only and limit.".into(),
                 ));
             }
             if !seen.insert(q.query.trim()) {
@@ -165,15 +220,10 @@ impl CartServer {
         let mut queries = args.queries.iter();
         while let Some(q) = queries.next() {
             let query = q.query.trim();
-            let limit = q.limit.unwrap_or(default_limit);
-            let scan = if q.offers_only == Some(true) {
-                MAX_LIMIT
-            } else {
-                limit
-            };
-            match timeout_at(deadline, catalog.search_products(&store, query, Some(scan))).await {
-                Ok(Ok(found)) => {
-                    pages.push((query, found, q, limit));
+            let limit = q.limit(default_limit);
+            match timeout_at(deadline, q.lookup(&catalog, &store, limit)).await {
+                Ok(Ok((found, facts))) => {
+                    pages.push((query, found, facts, q, limit));
                 }
                 Ok(Err(err)) if pages.is_empty() => return Err(to_tool_failure(err)),
                 _ => {
@@ -192,7 +242,7 @@ impl CartServer {
             .await;
         let at = at.unwrap_or_else(Timestamp::now);
         let mut results = BTreeMap::new();
-        for (query, found, q, limit) in pages {
+        for (query, found, facts, q, limit) in pages {
             let pricing = Pricing {
                 store: &store,
                 at,
@@ -200,6 +250,7 @@ impl CartServer {
                 quantity: q.quantity.unwrap_or(1),
             };
             let mut view = pricing.search(found);
+            view.details = facts;
             view.personal_offers_unavailable = unavailable;
             if q.offers_only == Some(true) {
                 view = q
@@ -286,8 +337,7 @@ impl CartServer {
         if !(1..=6).contains(&args.items.len())
             || args.items.iter().any(|line| {
                 !(1..=999).contains(&line.quantity)
-                    || !matches!(line.ean.len(), 8 | 12..=14)
-                    || !line.ean.bytes().all(|b| b.is_ascii_digit())
+                    || !valid_ean(&line.ean)
                     || !seen.insert(&line.ean)
             })
         {

@@ -347,3 +347,46 @@ async fn offers_fill_the_requested_limit_and_report_incomplete_scans() -> anyhow
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn product_declarations_are_bound_to_the_exact_barcode_and_store() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let result = call_tool(&client, "search_products", json!({
+        "store_id": STORE, "queries":[{"query":SALAD,"details":true},{"query":BANANA,"details":true}]
+    })).await.unwrap();
+    let facts = &result["results"][SALAD]["details"];
+    assert_eq!(facts["ingredients"], "Maito, kaura");
+    assert_eq!(facts["countryOfOrigin"], "fi");
+    assert_eq!(facts["contains"], json!(["Maito"]));
+    assert_eq!(facts["mayContain"], json!(["Nuts"]));
+    assert!(facts["freeFrom"].is_null());
+    assert_eq!(facts["labels"], json!(["freeOfLactose"]));
+    assert_eq!(facts["nutrition"][0]["basis"], "100 g");
+    assert_eq!(facts["nutrition"][0]["proteinG"], 3.1);
+    assert!(facts.get("contactInformation").is_none());
+    let vegan = &result["results"][BANANA]["details"];
+    assert_eq!(vegan["labels"], json!(["vegan"]));
+    assert!(vegan["contains"].is_null());
+    assert!(api.calls().iter().all(|c| c.method == "GET"));
+    for (store, term) in [
+        (STORE, support::PHANTOM),
+        (STORE, LOOSE_MINCE),
+        ("N000", SALAD),
+        (STORE, "maito"),
+    ] {
+        assert!(
+            call_tool(
+                &client,
+                "search_products",
+                json!({
+                    "store_id":store, "queries":[{"query":term,"details":true}]
+                })
+            )
+            .await
+            .is_err()
+        );
+    }
+    assert_eq!(api.calls().len(), 5);
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
