@@ -61,6 +61,7 @@ async fn advertises_itself_and_its_tools() -> anyhow::Result<()> {
             "auth_status",
             "cancel_login",
             "clear_cart",
+            "compare_packages",
             "get_cart",
             "get_order",
             "get_personal_offers",
@@ -2065,5 +2066,76 @@ async fn category_offer_filters_keep_pagination_and_report_incomplete_results() 
     args["store_id"] = json!(NO_OFFERS_STORE);
     let partial = call_tool(&client, "get_store_offers", args).await.unwrap();
     assert_eq!(partial["unresolvedGroups"], 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn compare_matches_only_same_ingredient_category_and_unit() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let args = json!({"store_id":STORE,"query":"jauheliha","reference_ean":"111","grams":600});
+    let view = call_tool(&client, "compare_packages", args.clone())
+        .await
+        .unwrap();
+    assert_eq!(view["reference"]["total_cents"], 1198);
+    assert_eq!(view["reference"]["excess"], 200);
+    let choices = view["alternatives"].as_array().unwrap();
+    assert_eq!(choices.len(), 2);
+    assert_eq!(choices[0]["packs"], 2);
+    assert_eq!(choices[0]["total_cents"], 800);
+    assert_eq!(choices[0]["product"]["bestDeal"]["source"], "plussa");
+    assert_eq!(choices[1]["total_cents"], 1099);
+    assert_eq!(choices[1]["savings_vs_reference_cents"], 99);
+    assert_eq!(choices[1]["excess"], 0);
+    assert_eq!(api.calls().len(), 1);
+    for (field, val) in [
+        ("grams", json!(0)),
+        ("millilitres", json!(600)),
+        ("reference_ean", json!("777")),
+        ("reference_ean", json!("999")),
+        ("from_cart", json!(true)),
+    ] {
+        let mut invalid = args.clone();
+        invalid[field] = val;
+        assert!(
+            call_tool(&client, "compare_packages", invalid)
+                .await
+                .is_err()
+        );
+    }
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn comparison_preserves_cart_quantity_and_skips_existing_alternatives() -> anyhow::Result<()>
+{
+    let api = MockApi::new()
+        .signed_in_as("Test", "Example", "test@example.org")
+        .with_item("111", 2.0, "kpl")
+        .with_item("333", 1.0, "kpl");
+    let (client, api) = connect(api).await?;
+    let args = json!({"store_id":STORE,"query":"jauheliha","reference_ean":"111","from_cart":true});
+    let view = call_tool(&client, "compare_packages", args).await.unwrap();
+    assert_eq!(view["required"], 800);
+    assert_eq!(view["reference"]["packs"], 2);
+    assert_eq!(view["alternatives"], json!([]));
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn cart_comparison_can_save_money_without_losing_quantity() -> anyhow::Result<()> {
+    let api = MockApi::new()
+        .signed_in_as("Test", "Example", "test@example.org")
+        .with_item("222", 1.0, "kpl");
+    let (client, api) = connect(api).await?;
+    let args = json!({"store_id":STORE,"query":"jauheliha","reference_ean":"222","from_cart":true});
+    let view = call_tool(&client, "compare_packages", args).await.unwrap();
+    let best = &view["alternatives"][0];
+    assert_eq!(view["required"], 600);
+    assert_eq!(best["product"]["ean"], "333");
+    assert_eq!(best["packs"], 2);
+    assert_eq!(best["savings_vs_reference_cents"], 299);
+    assert!(api.mutations().is_empty());
     Ok(())
 }

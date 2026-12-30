@@ -233,7 +233,7 @@ fn basket_json(state: &State) -> Value {
                     "amountInfo": {"amount": amount, "unit": unit},
                     // Real weight-priced items carry unit "kg" and isApproximate true;
                     // everything else is priced per piece and must NOT be approximate.
-                    "pricing": {"price": 0.29, "unit": "kg", "isApproximate": unit == "kg"},
+                    "pricing": {"price": 0.29, "unit": unit, "isApproximate": unit == "kg"},
                     "allowSubstitutes": true,
                     "productDetails": {
                         "attributes": {"ean": ean}, "availability": {},
@@ -342,6 +342,31 @@ fn mock_failure(kind: &str) -> ApiError {
 }
 
 fn package_lookup(path: &str) -> Option<Value> {
+    if path.starts_with("/kr-api/v2/product-search/jauheliha?") {
+        let pack = |ean: &str, ingredient: &str, path: &str, price: f64, size: f64, unit: &str| {
+            json!({
+                "product":{"ean":ean,"category":{"path":path},"ingredientId":ingredient,"isAvailable":true,
+                    "store":{"id":STORE,"isLocal":false},"localizedName":{"finnish":"Jauheliha"},
+                    "mobilescan":{"discountLimited":false,"pricing":{"normal":{
+                        "price":price,"unit":"kpl","soldBy":{"kind":"piece"},"isApproximate":false,
+                        "unitPrice":{"contentSize":size,"unit":unit}
+                    }}}}
+            })
+        };
+        let mut bundle = pack("333", "beef", "mince", 7.0, 0.3, "kg");
+        bundle["product"]["mobilescan"]["pricing"]["batch"] = json!({
+            "price":8.0,"amount":2,"unit":"kpl","isApproximate":false,"soldBy":{"kind":"piece"},
+            "discountType":"PLUSSA","discountAvailability":{"web":true},
+            "startDate":"2020-01-01T00:00:00Z","endDate":"2090-01-01T00:00:00Z"});
+        return Some(json!({"totalHits":8,"result":[
+            pack("111","beef","mince",5.99,0.4,"kg"),
+            pack("222","beef","mince",10.99,0.6,"kg"),bundle,
+            pack("444","mixed","mince",1.0,0.6,"kg"),
+            pack("555","beef","prepared",1.0,0.6,"kg"),
+            pack("666","beef","mince",1.0,0.6,"l"),
+            pack("777","","mince",1.0,0.6,"kg"),
+            pack("888","beef","mince",1.0,0.6001,"kg")]}));
+    }
     if path.starts_with("/kr-api/v2/product-search/") && path.contains("storeId=N999&") {
         return Some(json!({"totalHits":80,"result":[
             {"product":{"store":{"id":"N999","isLocal":false},"ean":OFFER_COFFEE_A,"isAvailable":true,

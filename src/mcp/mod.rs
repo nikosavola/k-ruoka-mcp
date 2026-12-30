@@ -1,5 +1,6 @@
 //! MCP protocol wiring: tool registration, stdio and Streamable HTTP.
 
+mod cart_comparison;
 pub mod http;
 pub mod tools;
 
