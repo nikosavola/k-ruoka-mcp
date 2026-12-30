@@ -157,14 +157,11 @@ Etäasiakkaiden asetukset löytyvät [englanninkielisestä Streamable HTTP -ohje
 |---|---|
 | `search_stores(query, limit?)` | Etsii kaupan ja sen `store_id`-tunnuksen. |
 | `set_default_store(store_id)` | Tallentaa kaupan, jota käytetään, kun kutsusta puuttuu `store_id`. Valinta säilyy, vaikka palvelin käynnistetään uudelleen. |
-| `search_products(store_id?, query, limit?, offers_only?, quantity?, include_personal_offers?, delivery_at?)` | Etsii tuotteita ja niiden EAN-koodeja. Hae suomeksi. |
-| `search_products_batch(queries, store_id?, use_history?, include_personal_offers?, delivery_at?)` | Hakee enintään kahdeksalla hakusanalla. Valinnalla `use_history=true` laskee, monessako kaupan toimitetussa tilauksessa kukin saatavilla oleva tuote esiintyi. Haku kattaa enintään viisi tilausta tilin 12 viimeisimmästä tilauksesta. Yritä uudelleen vain hakuja, jotka on lueteltu kentässä `unfinished_queries`. |
+| `search_products(queries, store_id?, use_history?, include_personal_offers?, delivery_at?)` | Hakee enintään kahdeksalla hakusanalla. Valinnalla `use_history=true` laskee, monessako kaupan toimitetussa tilauksessa kukin saatavilla oleva tuote esiintyi. Haku kattaa enintään viisi tilausta tilin 12 viimeisimmästä tilauksesta. Yritä uudelleen vain hakuja, jotka on lueteltu kentässä `unfinishedQueries`. |
 | `compare_packages(query, reference_ean, grams?, millilitres?, from_cart?, store_id?, delivery_at?, include_personal_offers?)` | Vertaa tarvittavien pakkausten hintoja. Anna määrä grammoina tai millilitroina tai käytä ostoskorin rivin määrää valinnalla from_cart=true. Saat 50 ensimmäisestä hakutuloksesta enintään viisi halvempaa vaihtoehtoa, joilla on sama tuoteryhmä ja raaka-ainetunnus. Tarkista tuotetiedot ja ruokavalioon sopivuus. Säästöarvio on sentteinä ja olettaa Plussa-jäsenyyden. Ostoskori ei muutu. |
 | `get_cart(store_id?)` | Lukee korin ja kunkin tuotteen `itemId`-tunnuksen. |
-| `add_to_cart(store_id?, ean, quantity?, unit?, local_store_id?, allow_substitutes?)` | Asettaa tuotteen määrän EAN-koodilla. Oletus on 1 `kpl`. |
-| `add_to_cart_batch(items, store_id?)` | Täydentää kirjautuneen käyttäjän ostoskoria enintään kuudella tuotteella. Anna kullekin `ean` ja haluttu vähimmäiskappalemäärä `quantity`. Tarkista `unverified_eans` ja `stopped_reason`. Palvelin tarkistaa saatavuuden ja hyväksyy vain kappaleittain myytäviä tuotteita, jotka eivät ole kauppakohtaisia. Uusille tuotteille ei sallita korvaavia tuotteita. |
-| `update_cart_item(store_id?, item_id, quantity, unit?)` | Asettaa korissa jo olevan tuotteen määrän. 0 poistaa sen. |
-| `remove_from_cart(store_id?, item_id)` | Poistaa tuotteen. |
+| `set_cart_item(quantity, ean?, item_id?, store_id?, unit?, local_store_id?, allow_substitutes?)` | Asettaa tarkan määrän EAN-koodilla tai koririvin tunnuksella. Nolla poistaa rivin vain, kun annat rivin tunnuksen. |
+| `ensure_cart_items(items, store_id?)` | Täydentää kirjautuneen käyttäjän ostoskoria enintään kuudella tuotteella. Anna kullekin `ean` ja haluttu vähimmäiskappalemäärä `quantity`. Tarkista `unverifiedEans` ja `stoppedReason`. Palvelin tarkistaa saatavuuden ja hyväksyy vain kappaleittain myytäviä tuotteita, jotka eivät ole kauppakohtaisia. Uusille tuotteille ei sallita korvaavia tuotteita. |
 | `clear_cart(store_id?)` | Tyhjentää korin. Tätä ei voi perua. |
 | `get_store_offers(store_id?, category?, offset?, min_percent?, delivery_at?)` | Näyttää ajankohtaisia verkkokaupan tarjouksia ja tuoteryhmien tunnisteet. Valitse ryhmä tunnisteella. Haku järjestää enintään 12 tarjousta kerrallaan alennusprosentin mukaan ja näyttää yhden esimerkkituotteen kustakin tarjouksesta. Seuraavan sivun alku on nextOffset. Kenttä unresolvedGroups kertoo puuttuvien tuoteryhmätietojen määrän. Hinta on koko erän hinta sentteinä. Hae OmaPlussa-edut erikseen työkalulla get_personal_offers. |
 | `get_personal_offers(store_id?)` | Listaa OmaPlussa-etusi. |
@@ -176,27 +173,27 @@ Etäasiakkaiden asetukset löytyvät [englanninkielisestä Streamable HTTP -ohje
 | `auth_status(store_id?)` | Kertoo, onko tallennettu istunto yhä kirjautunut. |
 | `start_login(port?)`, `login_status()`, `cancel_login()` | Kirjautuminen avustajan kautta. |
 
-Molemmat haut näyttävät normaalihinnan. Valinta `include_personal_offers=true` yhdistää OmaPlussa-edut tuotteisiin EAN-koodin perusteella. Ilman kirjautumista lista voi olla tyhjä. Anna tuleva toimitusaika kentässä `delivery_at` RFC3339-muodossa aikavyöhykkeineen. Hinnat ovat arvioita. Plussa-hinta edellyttää jäsenyyttä.
+Tuotehaku näyttää normaalihinnan. Valinta `include_personal_offers=true` yhdistää OmaPlussa-edut tuotteisiin EAN-koodin perusteella. Ilman kirjautumista lista voi olla tyhjä. Anna tuleva toimitusaika kentässä `delivery_at` RFC3339-muodossa aikavyöhykkeineen. Hinnat ovat arvioita. Plussa-hinta edellyttää jäsenyyttä.
 
-Hae esimerkiksi sanalla `kahvi` ja valinnoilla `offers_only=true` ja `limit=50`. Kenttä `scannedHits` kertoo tarkistettujen tuotteiden määrän. Valinnalla `quantity=2` näet tarjoukset, joilla säästät ostaessasi tasan kaksi pakettia. Kokonaishinta `bestDeal.totalCents` sisältää myös normaalihintaiset pakkaukset. Usean hakusanan haussa oletuksena on yksi pakkaus. Vertaa tuotteita erikseen. Saman vastauksen tuotteilla, joiden `personalOfferIndex` on sama, on yhteinen käyttöraja.
+Hae esimerkiksi sanalla `kahvi` ja valinnoilla `offers_only=true` ja `limit=50`. Kenttä `scannedHits` kertoo tarkistettujen tuotteiden määrän. Valinnalla `quantity=2` näet tarjoukset, joilla säästät ostaessasi tasan kaksi pakettia. Kokonaishinta `bestDeal.totalCents` sisältää myös normaalihintaiset pakkaukset. Jos määrä puuttuu, oletus on yksi pakkaus. Vertaa tuotteita erikseen. Saman vastauksen tuotteilla, joiden `personalOfferIndex` on sama, on yhteinen käyttöraja.
 
 Kori kuuluu kauppaan, joten korityökalut tarvitsevat `store_id`-tunnuksen. Esimerkiksi
 `N137` on K-Citymarket Helsinki Ruoholahti. Tavallisesti avustaja etsii kaupan
 `search_stores`-työkalulla, muuttaa tuotteen nimen EAN-koodiksi
-`search_products`-työkalulla ja kutsuu sitten `add_to_cart`-työkalua. Kun haluat ostaa
+`search_products`-työkalulla ja kutsuu sitten `set_cart_item`-työkalua. Kun haluat ostaa
 jotain uudelleen, `get_order` antaa kunkin tuotteen EAN-koodin, määrän ja yksikön siinä
-muodossa, jonka `add_to_cart` hyväksyy.
+muodossa, jonka `set_cart_item` hyväksyy.
 
 Osa työkaluista toimii yllättävästi.
 
-- `add_to_cart` asettaa määrän. Se ei kasvata sitä. Kaksi kutsua arvolla
+- `set_cart_item` asettaa määrän. Se ei kasvata sitä. Kaksi kutsua arvolla
   `quantity: 1` jättää koriin yhden tuotteen. Tämä on varmistettu oikealla sivustolla.
 - `item_id` ei ole EAN. Se syntyy vasta, kun tuote on korissa, joten kutsu ensin
   `get_cart`. K-Ruoka vastaa väärään tunnisteeseen onnistumisella eikä muuta mitään, joten
   palvelin tarkistaa tunnisteen ja kertoo kelvolliset.
 - Tarkista hakutuloksista `isAvailable`. Tuote voi olla valikoimassa mutta ei myynnissä
-  siinä kaupassa, ja `add_to_cart` hyväksyy sen EAN-koodin silti.
-- `update_cart_item` pitää tuotteen yksikön, ellet anna uutta. Väärä yksikkö tekee
+  siinä kaupassa, ja `set_cart_item` hyväksyy sen EAN-koodin silti.
+- Kun annat `item_id`-tunnuksen, `set_cart_item` pitää tuotteen yksikön, ellet anna uutta. Väärä yksikkö tekee
   2 kg:sta 2 kappaletta.
 - Tähän mennessä nähdyt edut ovat olleet valmiiksi Plussa-kortilla, joten edun tuotteen
   lisääminen koriin riittää sen käyttämiseen.
@@ -206,6 +203,13 @@ Osa työkaluista toimii yllättävästi.
 
 Virheet palautetaan tavallisina työkalun tuloksina, joissa on `isError`-merkintä. Viesti
 kertoo mallille, mitä tehdä seuraavaksi, esimerkiksi ajaa `login` uudelleen.
+
+### Tuotehaku ja ostoskorin muutokset
+
+MCP-versiosta 2025-06-18 alkaen onnistuneen kutsun tulos luetaan `structuredContent`-kentästä. Lyhyt tekstiviite estää välityspalvelinta toistamasta JSON-tulosta. Vanhemmat versiot saavat JSON-tuloksen tekstinä. Virheet palautetaan tekstinä. Päivitä työkaluluettelo ja avustajan ohjeet. Parametrien nimet ovat muotoa snake_case ja tulosten kentät muotoa camelCase.
+
+- `search_products` hyväksyy yhdestä kahdeksaan eri hakua, esimerkiksi `{"queries":[{"query":"jauheliha"},{"query":"tomaattimurska","quantity":2,"offers_only":true}]}`. Hakujen tulosrajat saavat olla yhteensä enintään 50. Toista vain kentässä `unfinishedQueries` mainitut haut.
+- `set_cart_item` asettaa tarkan määrän. Anna joko `ean` ja positiivinen määrä tai koririvin `item_id` ja uusi määrä. Jälkimmäinen säilyttää yksikön oletuksena. Nolla poistaa rivin.
 
 ### Kirjautuminen avustajan kautta
 

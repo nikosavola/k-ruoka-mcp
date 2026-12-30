@@ -28,9 +28,7 @@ pub const BASKET_ID: &str = "c0fa67a6-4b56-4dc6-9a7e-506c2b29b7cf";
 
 /// A real EAN, and the shape K-Ruoka returns for it.
 pub const BANANA: &str = "2000818700008";
-/// Sold by weight: `amountInfo.unit` is `kg`, not `kpl`. K-Ruoka does have such
-/// products even though none turned up in the live probing, and the unit-inheritance
-/// bug in `update_cart_item` was invisible without one.
+/// A weight-priced line catches accidental resets to the default piece unit.
 pub const LOOSE_MINCE: &str = "2000111100001";
 /// An EAN K-Ruoka has no record of.
 pub const PHANTOM: &str = "0000000000000";
@@ -49,7 +47,7 @@ pub const ORDER_NEW: &str = "A1B2C3D4";
 pub const ORDER_OLD: &str = "E5F6G7H8";
 /// The salad mix from the motivating request. A public product barcode.
 pub const SALAD: &str = "6410405055194";
-/// A store-local bakery product, which `add_to_cart` needs `local_store_id` for.
+/// A store-local bakery product, which `set_cart_item` needs `local_store_id` for.
 pub const LOCAL_BREAD: &str = "2000123400001";
 /// Planted in every personal field the live history endpoint returns. None of them may
 /// ever reach a tool result.
@@ -599,11 +597,19 @@ impl KrApi for MockApi {
 pub async fn connect(
     api: MockApi,
 ) -> anyhow::Result<(rmcp::service::RunningService<rmcp::RoleClient, ()>, MockApi)> {
+    connect_server(api, std::convert::identity).await
+}
+
+async fn connect_server(
+    api: MockApi,
+    configure: impl FnOnce(k_ruoka_mcp::mcp::CartServer) -> k_ruoka_mcp::mcp::CartServer,
+) -> anyhow::Result<(rmcp::service::RunningService<rmcp::RoleClient, ()>, MockApi)> {
     use rmcp::ServiceExt;
 
     let (server_io, client_io) = tokio::io::duplex(1 << 16);
     let handle = api.clone();
     let server = k_ruoka_mcp::mcp::CartServer::new(Arc::new(api));
+    let server = configure(server);
     tokio::spawn(async move {
         if let Ok(running) = server.serve(server_io).await {
             let _ = running.waiting().await;
@@ -618,19 +624,7 @@ pub async fn connect_with_store_path(
     api: MockApi,
     store_path: std::path::PathBuf,
 ) -> anyhow::Result<(rmcp::service::RunningService<rmcp::RoleClient, ()>, MockApi)> {
-    use rmcp::ServiceExt;
-
-    let (server_io, client_io) = tokio::io::duplex(1 << 16);
-    let handle = api.clone();
-    let server =
-        k_ruoka_mcp::mcp::CartServer::new(Arc::new(api)).with_default_store_path(store_path);
-    tokio::spawn(async move {
-        if let Ok(running) = server.serve(server_io).await {
-            let _ = running.waiting().await;
-        }
-    });
-    let client = ().serve(client_io).await?;
-    Ok((client, handle))
+    connect_server(api, |server| server.with_default_store_path(store_path)).await
 }
 
 /// A scripted [`LoginFlow`], so the login tools can be tested without a browser.

@@ -90,7 +90,7 @@ async fn separate_requests_share_defaults_and_cart_mutations() {
     assert_ne!(default["result"]["isError"], true);
     let added = request(
         &app,
-        &tool("add_to_cart", &json!({"ean": BANANA, "quantity": 2})),
+        &tool("set_cart_item", &json!({"ean": BANANA, "quantity": 2})),
     )
     .await;
     assert_ne!(added["result"]["isError"], true);
@@ -100,11 +100,26 @@ async fn separate_requests_share_defaults_and_cart_mutations() {
     assert_ne!(cart["result"]["isError"], true);
     let invalid = request(
         &app,
-        &tool("add_to_cart", &json!({"ean": BANANA, "quantity": 0})),
+        &tool("set_cart_item", &json!({"ean": BANANA, "quantity": 0})),
     )
     .await;
     assert_eq!(invalid["result"]["isError"], true);
     assert_eq!(api.events(), ["ADD-ITEM"]);
+}
+
+#[tokio::test]
+async fn older_clients_receive_json_as_text() {
+    let app = app(&MockApi::new(), HttpConfig::default());
+    let mut req = rpc(&tool("get_cart", &json!({"store_id": STORE})));
+    req.headers_mut()
+        .insert("mcp-protocol-version", "2025-03-26".parse().unwrap());
+    let response = app.oneshot(req).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let reply: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(reply["result"].get("structuredContent").is_none());
+    let cart: Value =
+        serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(cart["items"], json!([]));
 }
 
 #[tokio::test]
@@ -116,8 +131,11 @@ async fn http_preserves_the_interactive_login_flow_across_requests() {
         CancellationToken::new(),
     );
     let started = request(&app, &tool("start_login", &json!({}))).await;
-    let progress: Value =
-        serde_json::from_str(started["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        started["result"]["content"],
+        json!([{"type":"text","text":"See structuredContent."}])
+    );
+    let progress = &started["result"]["structuredContent"];
     assert_eq!(progress["state"], "waiting");
     assert!(
         progress["instructions"]
@@ -126,8 +144,11 @@ async fn http_preserves_the_interactive_login_flow_across_requests() {
             .contains("Switch to it")
     );
     let status = request(&app, &tool("login_status", &json!({}))).await;
-    let progress: Value =
-        serde_json::from_str(status["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        status["result"]["content"],
+        json!([{"type":"text","text":"See structuredContent."}])
+    );
+    let progress = &status["result"]["structuredContent"];
     assert_eq!(progress["state"], "waiting");
     request(&app, &tool("cancel_login", &json!({}))).await;
     assert_eq!(login.calls(), ["start:9222", "status", "cancel"]);
@@ -161,8 +182,8 @@ async fn rejects_untrusted_hosts_and_origins_before_dispatch() {
     let app = app(&api, HttpConfig::default());
     for (header, value) in [("host", "evil.example"), ("origin", "https://evil.example")] {
         let mut request = rpc(&tool(
-            "add_to_cart",
-            &json!({"store_id": STORE, "ean": BANANA}),
+            "set_cart_item",
+            &json!({"store_id": STORE, "ean": BANANA,"quantity":1}),
         ));
         request.headers_mut().insert(header, value.parse().unwrap());
         let response = app.clone().oneshot(request).await.unwrap();
@@ -252,9 +273,13 @@ async fn sdk_client_can_disconnect_and_reconnect_without_losing_shared_state() {
         .unwrap();
     client.cancel().await.unwrap();
     let client = ().serve(StreamableHttpClientTransport::from_uri(url)).await.unwrap();
-    call_tool(&client, "add_to_cart", json!({"ean": BANANA}))
-        .await
-        .unwrap();
+    call_tool(
+        &client,
+        "set_cart_item",
+        json!({"ean": BANANA,"quantity":1}),
+    )
+    .await
+    .unwrap();
     assert_eq!(api.events(), ["ADD-ITEM"]);
     client.cancel().await.unwrap();
     cancellation.cancel();

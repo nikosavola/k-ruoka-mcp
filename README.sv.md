@@ -156,14 +156,11 @@ För fjärrklienter, se [Streamable HTTP i den engelska guiden](README.md#remote
 |---|---|
 | `search_stores(query, limit?)` | Hittar en butik och dess `store_id`. |
 | `set_default_store(store_id)` | Sparar butiken som används när ett anrop saknar `store_id`. Den finns kvar efter omstart. |
-| `search_products(store_id?, query, limit?, offers_only?, quantity?, include_personal_offers?, delivery_at?)` | Hittar varor och deras EAN-koder. Sök på finska. |
-| `search_products_batch(queries, store_id?, use_history?, include_personal_offers?, delivery_at?)` | Söker med upp till åtta finska sökord. Med `use_history=true` visas hur ofta varorna ingick i upp till fem levererade beställningar från butiken bland kontots tolv senaste beställningar. Upprepa bara sökningarna i `unfinished_queries`. |
+| `search_products(queries, store_id?, use_history?, include_personal_offers?, delivery_at?)` | Söker med upp till åtta finska sökord. Med `use_history=true` visas hur ofta varorna ingick i upp till fem levererade beställningar från butiken bland kontots tolv senaste beställningar. Upprepa bara sökningarna i `unfinishedQueries`. |
 | `compare_packages(query, reference_ean, grams?, millilitres?, from_cart?, store_id?, delivery_at?, include_personal_offers?)` | Jämför priset för hela förpackningar. Ange gram, milliliter eller from_cart=true för mängden på en rad i varukorgen. Visar högst fem billigare alternativ med samma kategori och ingrediens-ID bland de första 50 träffarna. Kontrollera innehåll och kostkrav. Besparingen anges i cent och förutsätter Plussa-medlemskap. Varukorgen ändras inte. |
 | `get_cart(store_id?)` | Läser korgen, med varje varas `itemId`. |
-| `add_to_cart(store_id?, ean, quantity?, unit?, local_store_id?, allow_substitutes?)` | Sätter antalet för en vara via EAN. Standard är 1 `kpl`. |
-| `add_to_cart_batch(items, store_id?)` | Fyller på den inloggade kundens varukorg med upp till sex varor. Ange `ean` och önskat minsta antal `quantity` per vara. Kontrollera `unverified_eans` och `stopped_reason`. Servern kontrollerar tillgängligheten och godtar bara styckevaror som inte är butiksspecifika. Nya varor får inte ersättas. |
-| `update_cart_item(store_id?, item_id, quantity, unit?)` | Sätter antalet för en vara som redan ligger i korgen. 0 tar bort den. |
-| `remove_from_cart(store_id?, item_id)` | Tar bort en vara. |
+| `set_cart_item(quantity, ean?, item_id?, store_id?, unit?, local_store_id?, allow_substitutes?)` | Anger exakt mängd via EAN eller varukorgens rad-ID. Noll tar bort raden om du anger radens ID. |
+| `ensure_cart_items(items, store_id?)` | Fyller på den inloggade kundens varukorg med upp till sex varor. Ange `ean` och önskat minsta antal `quantity` per vara. Kontrollera `unverifiedEans` och `stoppedReason`. Servern kontrollerar tillgängligheten och godtar bara styckevaror som inte är butiksspecifika. Nya varor får inte ersättas. |
 | `clear_cart(store_id?)` | Tömmer korgen. Det går inte att ångra. |
 | `get_store_offers(store_id?, category?, offset?, min_percent?, delivery_at?)` | Visar utvalda erbjudanden på nätet och kategoriernas koder. Välj en kategori med dess kod. Varje sida visar upp till 12 erbjudanden i ordning efter rabattprocent och en exempelprodukt per erbjudande. Fortsätt med nextOffset. Fältet unresolvedGroups anger hur många grupper som saknar uppgifter. Priset gäller hela paketet i cent. Hämta personliga erbjudanden med get_personal_offers. |
 | `get_personal_offers(store_id?)` | Visar dina OmaPlussa-förmåner. |
@@ -175,26 +172,26 @@ För fjärrklienter, se [Streamable HTTP i den engelska guiden](README.md#remote
 | `auth_status(store_id?)` | Visar om den sparade sessionen fortfarande är inloggad. |
 | `start_login(port?)`, `login_status()`, `cancel_login()` | Inloggning via assistenten. |
 
-Båda sökningarna visar ordinarie pris. Ange `include_personal_offers=true` för att matcha OmaPlussa-erbjudanden med EAN-koder. Listan kan vara tom om du är utloggad. Ange en framtida leveranstid i `delivery_at` i RFC3339-format med tidszon. Priserna är uppskattningar. Plussa-priser kräver medlemskap.
+Produktsökningen visar ordinarie pris. Ange `include_personal_offers=true` för att matcha OmaPlussa-erbjudanden med EAN-koder. Listan kan vara tom om du är utloggad. Ange en framtida leveranstid i `delivery_at` i RFC3339-format med tidszon. Priserna är uppskattningar. Plussa-priser kräver medlemskap.
 
-Sök till exempel på `kahvi` med `offers_only=true` och `limit=50`. Fältet `scannedHits` visar hur många produkter som kontrollerades. Ange `quantity=2` för att se erbjudanden som ger rabatt på exakt två paket. Totalpriset `bestDeal.totalCents` omfattar även paket till ordinarie pris. Vid sökning med flera sökord räknar vi med ett paket. Jämför varje produkt för sig. Produkter med samma `personalOfferIndex` i ett svar delar på samma gräns.
+Sök till exempel på `kahvi` med `offers_only=true` och `limit=50`. Fältet `scannedHits` visar hur många produkter som kontrollerades. Ange `quantity=2` för att se erbjudanden som ger rabatt på exakt två paket. Totalpriset `bestDeal.totalCents` omfattar även paket till ordinarie pris. Om mängden saknas räknar vi med ett paket. Jämför varje produkt för sig. Produkter med samma `personalOfferIndex` i ett svar delar på samma gräns.
 
 En korg hör till en butik, så korgverktygen behöver ett `store_id`. Till exempel är `N137`
 K-Citymarket Helsinki Ruoholahti. Oftast hittar assistenten en butik med `search_stores`,
 gör om ett varunamn till en EAN-kod med `search_products` och anropar sedan
-`add_to_cart`. För att köpa något igen ger `get_order` varje varas EAN-kod, antal och
-enhet i den form som `add_to_cart` tar.
+`set_cart_item`. För att köpa något igen ger `get_order` varje varas EAN-kod, antal och
+enhet i den form som `set_cart_item` tar.
 
 En del av verktygen beter sig på sätt du kanske inte väntar dig.
 
-- `add_to_cart` sätter antalet. Den lägger inte till. Två anrop med `quantity: 1`
+- `set_cart_item` sätter antalet. Den lägger inte till. Två anrop med `quantity: 1`
   ger en vara i korgen. Det är uppmätt på den riktiga sajten.
 - `item_id` är ingen EAN-kod. Den finns först när varan ligger i korgen, så anropa
   `get_cart` först. K-Ruoka svarar på ett felaktigt id med ett lyckat svar och ändrar
   ingenting, så servern kontrollerar id:t och listar de giltiga.
 - Kontrollera `isAvailable` i sökresultaten. En vara kan finnas i sortimentet men inte
-  säljas i den butiken, och `add_to_cart` godtar ändå dess EAN-kod.
-- `update_cart_item` behåller varans enhet om du inte anger en ny. Fel enhet gör
+  säljas i den butiken, och `set_cart_item` godtar ändå dess EAN-kod.
+- Med `item_id` behåller `set_cart_item` varans enhet om du inte anger en ny. Fel enhet gör
   2 kg till 2 styck.
 - De förmåner vi sett hittills låg redan på Plussa-kortet, så det räcker att lägga
   förmånens vara i korgen för att använda den.
@@ -204,6 +201,13 @@ En del av verktygen beter sig på sätt du kanske inte väntar dig.
 
 Fel kommer tillbaka som vanliga verktygsresultat märkta med `isError`, med ett
 meddelande som säger åt modellen vad den ska göra härnäst, till exempel köra `login` igen.
+
+### Produktsökning och ändringar i varukorgen
+
+Från och med MCP-version 2025-06-18 finns resultatet av ett lyckat anrop i `structuredContent`. En kort texthänvisning hindrar proxyservern från att upprepa JSON-svaret. Äldre versioner får JSON som text. Fel skickas som text. Uppdatera verktygslistan och assistentens instruktioner. Parametrarna använder snake_case och svarsfälten camelCase.
+
+- `search_products` tar en till åtta olika sökningar på finska, till exempel `{"queries":[{"query":"jauheliha"},{"query":"tomaattimurska","quantity":2,"offers_only":true}]}`. Summan av sökningarnas resultatgränser får vara högst 50. Upprepa bara sökningarna i `unfinishedQueries`.
+- `set_cart_item` anger exakt mängd. Ange antingen `ean` med en positiv mängd eller en befintlig rads `item_id` med en ny mängd. I det senare fallet behålls enheten som standard. Noll tar bort raden.
 
 ### Inloggning via assistenten
 

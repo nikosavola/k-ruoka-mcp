@@ -2,7 +2,7 @@
 //!
 //! The frontend also edits (`/kr-api/orders/{id}/edit`) and cancels
 //! (`DELETE /kr-api/orders/{id}`) placed orders. Both change a placed order, so they stay
-//! out of this crate along with checkout. Reordering goes through `add_to_cart` instead.
+//! out of this crate along with checkout. Reordering goes through `set_cart_item` instead.
 
 use crate::browser::catalog::{clamp_limit, percent_encode};
 use crate::browser::session::{ApiError, KrApi};

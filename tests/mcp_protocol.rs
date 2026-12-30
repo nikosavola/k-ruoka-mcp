@@ -12,7 +12,7 @@
 //!
 //! Where a test asserts on `api.events()` or `api.mutations()`, it is checking the
 //! request actually sent to K-Ruoka. That matters more than the returned cart: the
-//! unit-inheritance bug in `update_cart_item` produced a perfectly plausible cart
+//! unit-inheritance bug in `set_cart_item` produced a perfectly plausible cart
 //! and a wrong request.
 
 mod support;
@@ -56,12 +56,11 @@ async fn advertises_itself_and_its_tools() -> anyhow::Result<()> {
     assert_eq!(
         names,
         [
-            "add_to_cart",
-            "add_to_cart_batch",
             "auth_status",
             "cancel_login",
             "clear_cart",
             "compare_packages",
+            "ensure_cart_items",
             "get_cart",
             "get_order",
             "get_personal_offers",
@@ -71,13 +70,11 @@ async fn advertises_itself_and_its_tools() -> anyhow::Result<()> {
             "list_orders",
             "list_shopping_lists",
             "login_status",
-            "remove_from_cart",
             "search_products",
-            "search_products_batch",
             "search_stores",
+            "set_cart_item",
             "set_default_store",
             "start_login",
-            "update_cart_item"
         ]
     );
     Ok(())
@@ -110,14 +107,9 @@ async fn tool_schemas_mark_the_right_arguments_required() -> anyhow::Result<()> 
     };
 
     assert_eq!(required(&schema_of("get_cart")), [] as [&str; 0]);
-    // quantity/unit/local_store_id/allow_substitutes all default; store_id falls back to default.
-    assert_eq!(required(&schema_of("add_to_cart")), ["ean"]);
-    // quantity is NOT optional here: there is no sensible default for "set to".
-    assert_eq!(
-        required(&schema_of("update_cart_item")),
-        ["item_id", "quantity"]
-    );
-    assert_eq!(required(&schema_of("remove_from_cart")), ["item_id"]);
+    assert_eq!(required(&schema_of("set_cart_item")), ["quantity"]);
+    assert_eq!(required(&schema_of("ensure_cart_items")), ["items"]);
+    assert_eq!(required(&schema_of("search_products")), ["queries"]);
     // set_default_store always requires a store_id.
     assert_eq!(required(&schema_of("set_default_store")), ["store_id"]);
     assert_eq!(required(&schema_of("list_orders")), [] as [&str; 0]);
@@ -126,15 +118,11 @@ async fn tool_schemas_mark_the_right_arguments_required() -> anyhow::Result<()> 
     // Omitting order_id means the newest order.
     assert_eq!(required(&schema_of("get_order")), [] as [&str; 0]);
 
-    // The itemId-is-not-an-EAN warning has to be on the tools that take one, since
-    // that is the mistake a caller is most likely to make.
-    for tool in ["update_cart_item", "remove_from_cart"] {
-        let schema = schema_of(tool);
-        let desc = schema["properties"]["item_id"]["description"]
-            .as_str()
-            .unwrap_or_default();
-        assert!(desc.contains("NOT the EAN"), "{tool}: {desc}");
-    }
+    let schema = schema_of("set_cart_item");
+    let desc = schema["properties"]["item_id"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(desc.contains("NOT the EAN"));
     Ok(())
 }
 
@@ -215,7 +203,7 @@ async fn the_login_tools_explain_themselves_when_unavailable() -> anyhow::Result
 // Search
 // ---------------------------------------------------------------------------
 
-/// The whole point of this tool is handing an `ean` to `add_to_cart`, so that field
+/// The whole point of this tool is handing an `ean` to `set_cart_item`, so that field
 /// existing and being the real barcode is the assertion that matters.
 #[tokio::test]
 async fn search_products_returns_eans_and_prices() -> anyhow::Result<()> {
@@ -224,11 +212,12 @@ async fn search_products_returns_eans_and_prices() -> anyhow::Result<()> {
     let found = call_tool(
         &client,
         "search_products",
-        json!({"store_id": STORE, "query": "banaani"}),
+        json!({"store_id": STORE, "queries": [{"query": "banaani"}]}),
     )
     .await
     .unwrap_or_else(|e| panic!("search_products failed: {e}"));
 
+    let found = &found["results"]["banaani"];
     assert_eq!(found["totalHits"], 169);
     let first = &found["results"][0];
     assert_eq!(first["ean"], BANANA);
@@ -263,7 +252,7 @@ async fn a_search_term_cannot_rewrite_the_request_url() -> anyhow::Result<()> {
     call_tool(
         &client,
         "search_products",
-        json!({"store_id": STORE, "query": "maito & keksit?/x"}),
+        json!({"store_id": STORE, "queries": [{"query": "maito & keksit?/x"}]}),
     )
     .await
     .unwrap();
@@ -277,9 +266,15 @@ async fn a_search_term_cannot_rewrite_the_request_url() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn an_empty_search_query_is_refused_before_any_request() -> anyhow::Result<()> {
-    for tool in ["search_products", "search_stores"] {
+    for (tool, args) in [
+        (
+            "search_products",
+            json!({"store_id":STORE,"queries":[{"query":"   "}]}),
+        ),
+        ("search_stores", json!({"query":"   "})),
+    ] {
         let (client, api) = connect(MockApi::new()).await?;
-        let err = call_tool(&client, tool, json!({"store_id": STORE, "query": "   "}))
+        let err = call_tool(&client, tool, args)
             .await
             .expect_err("a blank query should be rejected");
         assert!(err.contains("must not be empty"), "{tool}: {err}");
@@ -583,7 +578,7 @@ async fn list_orders_offers_the_next_page_when_this_one_is_full() -> anyhow::Res
 }
 
 #[tokio::test]
-async fn get_order_returns_items_ready_for_add_to_cart() -> anyhow::Result<()> {
+async fn get_order_returns_items_ready_for_set_cart_item() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new()).await?;
 
     let order = call_tool(&client, "get_order", json!({"order_id": ORDER_OLD}))
@@ -605,7 +600,7 @@ async fn get_order_returns_items_ready_for_add_to_cart() -> anyhow::Result<()> {
     assert!(salad.get("localStoreId").is_none(), "{salad}");
 
     // Empty localizedName: falls back to the plain name. Store-local: carries the id
-    // add_to_cart needs.
+    // set_cart_item needs.
     let bread = &items[1];
     assert_eq!(bread["ean"], LOCAL_BREAD);
     assert_eq!(bread["name"], "Leipomon ruisleipa");
@@ -728,7 +723,7 @@ async fn an_item_from_the_last_order_can_be_added_back() -> anyhow::Result<()> {
 
     let cart = call_tool(
         &client,
-        "add_to_cart",
+        "set_cart_item",
         json!({
             "store_id": order["storeId"],
             "ean": salad["ean"],
@@ -737,7 +732,7 @@ async fn an_item_from_the_last_order_can_be_added_back() -> anyhow::Result<()> {
         }),
     )
     .await
-    .unwrap_or_else(|e| panic!("add_to_cart failed: {e}"));
+    .unwrap_or_else(|e| panic!("set_cart_item failed: {e}"));
     let line = cart["items"]
         .as_array()
         .unwrap()
@@ -776,23 +771,17 @@ async fn search_stores_returns_ids_and_flags_non_web_stores() -> anyhow::Result<
     Ok(())
 }
 
-/// A model asking for hundreds of results would swamp its own context, and the caller
-/// cannot see the cap from the outside, so it is enforced rather than documented.
 #[tokio::test]
-async fn the_result_limit_is_clamped() -> anyhow::Result<()> {
+async fn product_limits_are_checked_and_store_limits_are_clamped() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new()).await?;
     call_tool(
         &client,
         "search_products",
-        json!({"store_id": STORE, "query": "maito", "limit": 9999}),
+        json!({"store_id":STORE,"queries":[{"query":"maito","limit":9999}]}),
     )
     .await
-    .unwrap();
-    assert!(
-        api.calls()[0].path.contains("limit=50"),
-        "{:?}",
-        api.calls()
-    );
+    .unwrap_err();
+    assert!(api.calls().is_empty());
 
     let (client, api) = connect(MockApi::new()).await?;
     call_tool(
@@ -897,12 +886,12 @@ async fn signed_in_session_reports_the_account() -> anyhow::Result<()> {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn add_to_cart_sends_one_add_item_event() -> anyhow::Result<()> {
+async fn set_cart_item_sends_one_add_item_event() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new()).await?;
 
     let cart = call_tool(
         &client,
-        "add_to_cart",
+        "set_cart_item",
         json!({"store_id": STORE, "ean": BANANA, "quantity": 3}),
     )
     .await
@@ -934,8 +923,8 @@ async fn local_store_id_is_omitted_unless_given() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new()).await?;
     call_tool(
         &client,
-        "add_to_cart",
-        json!({"store_id": STORE, "ean": BANANA}),
+        "set_cart_item",
+        json!({"store_id": STORE, "ean": BANANA, "quantity": 1}),
     )
     .await
     .unwrap();
@@ -948,8 +937,8 @@ async fn local_store_id_is_omitted_unless_given() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new()).await?;
     call_tool(
         &client,
-        "add_to_cart",
-        json!({"store_id": STORE, "ean": BANANA, "local_store_id": "N137"}),
+        "set_cart_item",
+        json!({"store_id": STORE, "ean": BANANA, "quantity":1, "local_store_id": "N137"}),
     )
     .await
     .unwrap();
@@ -962,17 +951,13 @@ async fn local_store_id_is_omitted_unless_given() -> anyhow::Result<()> {
 
 /// The regression test for the bug this seam was worth adding for.
 ///
-/// `update_cart_item` used to default `unit` to "kpl" while setting
-/// `{amount, unit}` on an item that already had one, silently converting a
-/// weight-sold item to pieces. The returned cart looked entirely plausible; only
-/// the outgoing request was wrong, which is why this asserts on the request.
 #[tokio::test]
-async fn update_cart_item_keeps_the_items_existing_unit() -> anyhow::Result<()> {
+async fn set_cart_item_keeps_the_items_existing_unit() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new().with_item(LOOSE_MINCE, 1.5, "kg")).await?;
 
     let cart = call_tool(
         &client,
-        "update_cart_item",
+        "set_cart_item",
         json!({"store_id": STORE, "item_id": LOOSE_MINCE, "quantity": 2}),
     )
     .await
@@ -993,11 +978,11 @@ async fn update_cart_item_keeps_the_items_existing_unit() -> anyhow::Result<()> 
 }
 
 #[tokio::test]
-async fn update_cart_item_honours_an_explicit_unit() -> anyhow::Result<()> {
+async fn set_cart_item_honours_an_explicit_unit() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new().with_item(LOOSE_MINCE, 1.5, "kg")).await?;
     call_tool(
         &client,
-        "update_cart_item",
+        "set_cart_item",
         json!({"store_id": STORE, "item_id": LOOSE_MINCE, "quantity": 4, "unit": "kpl"}),
     )
     .await
@@ -1015,7 +1000,7 @@ async fn quantity_zero_removes_and_clear_empties() -> anyhow::Result<()> {
 
     let cart = call_tool(
         &client,
-        "update_cart_item",
+        "set_cart_item",
         json!({"store_id": STORE, "item_id": BANANA, "quantity": 0}),
     )
     .await
@@ -1024,8 +1009,8 @@ async fn quantity_zero_removes_and_clear_empties() -> anyhow::Result<()> {
 
     call_tool(
         &client,
-        "add_to_cart",
-        json!({"store_id": STORE, "ean": BANANA}),
+        "set_cart_item",
+        json!({"store_id": STORE, "ean": BANANA, "quantity": 1}),
     )
     .await
     .unwrap();
@@ -1043,12 +1028,12 @@ async fn quantity_zero_removes_and_clear_empties() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn remove_from_cart_sends_remove_item() -> anyhow::Result<()> {
+async fn zero_quantity_sends_remove_item() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new().with_item(BANANA, 1.0, "kpl")).await?;
     let cart = call_tool(
         &client,
-        "remove_from_cart",
-        json!({"store_id": STORE, "item_id": BANANA}),
+        "set_cart_item",
+        json!({"store_id": STORE, "item_id": BANANA, "quantity": 0}),
     )
     .await
     .unwrap();
@@ -1069,7 +1054,7 @@ async fn non_positive_add_quantity_is_refused_without_a_request() -> anyhow::Res
         let (client, api) = connect(MockApi::new()).await?;
         let err = call_tool(
             &client,
-            "add_to_cart",
+            "set_cart_item",
             json!({"store_id": STORE, "ean": BANANA, "quantity": quantity}),
         )
         .await
@@ -1089,7 +1074,7 @@ async fn negative_update_quantity_is_refused() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new().with_item(BANANA, 2.0, "kpl")).await?;
     let err = call_tool(
         &client,
-        "update_cart_item",
+        "set_cart_item",
         json!({"store_id": STORE, "item_id": BANANA, "quantity": -3}),
     )
     .await
@@ -1113,8 +1098,8 @@ async fn unknown_ean_is_rejected_and_rolled_back() -> anyhow::Result<()> {
 
     let err = call_tool(
         &client,
-        "add_to_cart",
-        json!({"store_id": STORE, "ean": PHANTOM}),
+        "set_cart_item",
+        json!({"store_id": STORE, "ean": PHANTOM, "quantity": 1}),
     )
     .await
     .expect_err("an unknown EAN should not report success");
@@ -1140,8 +1125,8 @@ async fn a_rollback_that_silently_did_nothing_is_reported_not_claimed() -> anyho
 
     let err = call_tool(
         &client,
-        "add_to_cart",
-        json!({"store_id": STORE, "ean": PHANTOM}),
+        "set_cart_item",
+        json!({"store_id": STORE, "ean": PHANTOM, "quantity": 1}),
     )
     .await
     .expect_err("an unknown EAN should not report success");
@@ -1180,7 +1165,7 @@ async fn a_set_amount_that_silently_did_nothing_is_not_a_success() -> anyhow::Re
 
     let err = call_tool(
         &client,
-        "update_cart_item",
+        "set_cart_item",
         json!({"store_id": STORE, "item_id": BANANA, "quantity": 5}),
     )
     .await
@@ -1202,8 +1187,8 @@ async fn a_remove_that_silently_did_nothing_is_not_a_success() -> anyhow::Result
 
     let err = call_tool(
         &client,
-        "remove_from_cart",
-        json!({"store_id": STORE, "item_id": BANANA}),
+        "set_cart_item",
+        json!({"store_id": STORE, "item_id": BANANA, "quantity": 0}),
     )
     .await
     .expect_err("a no-op must not report success");
@@ -1220,8 +1205,8 @@ async fn an_empty_ean_is_refused_before_any_request() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new()).await?;
     let err = call_tool(
         &client,
-        "add_to_cart",
-        json!({"store_id": STORE, "ean": ""}),
+        "set_cart_item",
+        json!({"store_id": STORE, "ean": "", "quantity": 1}),
     )
     .await
     .expect_err("an empty EAN should be rejected");
@@ -1238,8 +1223,8 @@ async fn unknown_item_id_fails_loudly_and_lists_the_valid_ones() -> anyhow::Resu
 
     let err = call_tool(
         &client,
-        "remove_from_cart",
-        json!({"store_id": STORE, "item_id": "not-a-real-item"}),
+        "set_cart_item",
+        json!({"store_id": STORE, "item_id": "not-a-real-item", "quantity": 0}),
     )
     .await
     .expect_err("should be rejected");
@@ -1250,8 +1235,8 @@ async fn unknown_item_id_fails_loudly_and_lists_the_valid_ones() -> anyhow::Resu
     let (client, _) = connect(MockApi::new()).await?;
     let err = call_tool(
         &client,
-        "remove_from_cart",
-        json!({"store_id": STORE, "item_id": BANANA}),
+        "set_cart_item",
+        json!({"store_id": STORE, "item_id": BANANA, "quantity": 0}),
     )
     .await
     .expect_err("should be rejected");
@@ -1327,7 +1312,7 @@ async fn missing_required_arguments_are_rejected_before_any_request() -> anyhow:
     let (client, api) = connect(MockApi::new()).await?;
 
     // store_id is now optional (falls back to the default); ean is still required.
-    call_tool(&client, "add_to_cart", json!({"store_id": STORE}))
+    call_tool(&client, "set_cart_item", json!({"store_id": STORE}))
         .await
         .expect_err("ean is required");
     call_tool(&client, "get_cart", json!({"store_id": 42}))
@@ -1401,12 +1386,10 @@ async fn tools_declare_their_read_only_and_destructive_hints() -> anyhow::Result
             "{read_only} does not modify anything"
         );
     }
-    // The only tool that destroys data. Checkout is out of scope, so this is as far
-    // as the damage can go -- but it is still not undoable.
     assert_eq!(ann("clear_cart").destructive_hint, Some(true));
     assert_eq!(ann("clear_cart").read_only_hint, None);
-    // Setting a quantity only ever adds or adjusts one line.
-    assert_eq!(ann("add_to_cart").destructive_hint, Some(false));
+    assert_eq!(ann("set_cart_item").destructive_hint, Some(true));
+    assert_eq!(ann("ensure_cart_items").destructive_hint, Some(false));
     // A local state write, not a cart mutation.
     assert_eq!(ann("set_default_store").destructive_hint, Some(false));
     Ok(())
@@ -1451,7 +1434,7 @@ async fn failures_reach_the_model_rather_than_the_transport() -> anyhow::Result<
     let (client, _) = connect(MockApi::new()).await?;
     match try_call_tool(
         &client,
-        "add_to_cart",
+        "set_cart_item",
         json!({"store_id": STORE, "ean": BANANA, "quantity": 0}),
     )
     .await
@@ -1509,27 +1492,39 @@ async fn set_default_store_makes_store_id_optional_on_other_tools() -> anyhow::R
         .expect("get_personal_offers should use the default store");
     assert_eq!(offers["storeId"], STORE);
 
-    let cart = call_tool(&client, "add_to_cart", json!({"ean": BANANA}))
-        .await
-        .expect("add_to_cart should use the default store");
+    let cart = call_tool(
+        &client,
+        "set_cart_item",
+        json!({"ean": BANANA, "quantity": 1}),
+    )
+    .await
+    .expect("set_cart_item should use the default store");
     assert_eq!(cart["store"]["id"], STORE);
 
     call_tool(
         &client,
-        "update_cart_item",
+        "set_cart_item",
         json!({"item_id": BANANA, "quantity": 3}),
     )
     .await
-    .expect("update_cart_item should use the default store");
+    .expect("set_cart_item should use the default store");
 
-    call_tool(&client, "remove_from_cart", json!({"item_id": BANANA}))
-        .await
-        .expect("remove_from_cart should use the default store");
+    call_tool(
+        &client,
+        "set_cart_item",
+        json!({"item_id": BANANA, "quantity": 0}),
+    )
+    .await
+    .expect("set_cart_item should use the default store");
 
     // Add one back and clear.
-    call_tool(&client, "add_to_cart", json!({"ean": BANANA}))
-        .await
-        .unwrap();
+    call_tool(
+        &client,
+        "set_cart_item",
+        json!({"ean": BANANA, "quantity": 1}),
+    )
+    .await
+    .unwrap();
     call_tool(&client, "clear_cart", json!({}))
         .await
         .expect("clear_cart should use the default store");
@@ -1688,14 +1683,14 @@ async fn batch_search_counts_only_matching_delivered_orders() -> anyhow::Result<
     let (client, api) = connect(MockApi::new()).await?;
     let result = call_tool(
         &client,
-        "search_products_batch",
-        json!({"store_id":STORE,"queries":["salaatti","banaani"," banaani "],"use_history":true}),
+        "search_products",
+        json!({"store_id":STORE,"queries":[{"query":"salaatti"},{"query":"banaani"}],"use_history":true}),
     )
     .await
     .unwrap();
     assert_eq!(result["results"].as_object().unwrap().len(), 2);
-    assert_eq!(result["delivered_orders_checked"], 1);
-    assert_eq!(result["purchases_by_ean"], json!({(SALAD):1}));
+    assert_eq!(result["deliveredOrdersChecked"], 1);
+    assert_eq!(result["purchasesByEan"], json!({(SALAD):1}));
     for secret in PII_SENTINELS {
         assert!(!result.to_string().contains(secret));
     }
@@ -1708,15 +1703,15 @@ async fn unavailable_candidates_skip_order_history() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new()).await?;
     let result = call_tool(
         &client,
-        "search_products_batch",
-        json!({"store_id": STORE, "queries": [OFFER_COFFEE_A], "use_history": true}),
+        "search_products",
+        json!({"store_id": STORE, "queries": [{"query":OFFER_COFFEE_A}], "use_history": true}),
     )
     .await
     .unwrap();
     assert_eq!(api.calls().len(), 1);
-    assert_eq!(result["delivered_orders_checked"], 0);
-    assert_eq!(result["purchases_by_ean"], json!({}));
-    assert_eq!(result["history_unavailable"], false);
+    assert_eq!(result["deliveredOrdersChecked"], 0);
+    assert_eq!(result["purchasesByEan"], json!({}));
+    assert_eq!(result["historyUnavailable"], false);
     Ok(())
 }
 
@@ -1731,7 +1726,7 @@ async fn batch_preserves_larger_amounts_and_replays_without_writes() -> anyhow::
     let args = batch_args(&[(BANANA, 2), (SALAD, 1)]);
     for expected_reads in [2, 1] {
         let start = api.calls().len();
-        let result = call_tool(&client, "add_to_cart_batch", args.clone())
+        let result = call_tool(&client, "ensure_cart_items", args.clone())
             .await
             .unwrap();
         let reads = api.calls()[start..]
@@ -1739,8 +1734,8 @@ async fn batch_preserves_larger_amounts_and_replays_without_writes() -> anyhow::
             .filter(|call| call.path.starts_with("/kr-api/basket/active"))
             .count();
         assert_eq!(reads, expected_reads);
-        assert_eq!(result["verified_eans"], json!([BANANA, SALAD]));
-        assert_eq!(result["unverified_eans"], json!([]));
+        assert_eq!(result["verifiedEans"], json!([BANANA, SALAD]));
+        assert_eq!(result["unverifiedEans"], json!([]));
     }
     assert_eq!(api.mutations().len(), 1);
     Ok(())
@@ -1754,7 +1749,7 @@ async fn invalid_batch_cannot_make_partial_changes() -> anyhow::Result<()> {
         assert!(
             call_tool(
                 &client,
-                "add_to_cart_batch",
+                "ensure_cart_items",
                 batch_args(&[(BANANA, 1), (ean, n)])
             )
             .await
@@ -1775,13 +1770,13 @@ async fn batch_reports_silent_failures() -> anyhow::Result<()> {
     .await?;
     let result = call_tool(
         &client,
-        "add_to_cart_batch",
+        "ensure_cart_items",
         batch_args(&[(BANANA, 1), (SALAD, 1)]),
     )
     .await
     .unwrap();
-    assert_eq!(result["unverified_eans"], json!([BANANA, SALAD]));
-    assert!(result["stopped_reason"].is_string());
+    assert_eq!(result["unverifiedEans"], json!([BANANA, SALAD]));
+    assert!(result["stoppedReason"].is_string());
     assert_eq!(api.mutations().len(), 1);
     Ok(())
 }
@@ -1796,13 +1791,13 @@ async fn batch_uses_one_patch_and_removes_only_new_unknown_products() -> anyhow:
     .await?;
     let result = call_tool(
         &client,
-        "add_to_cart_batch",
+        "ensure_cart_items",
         batch_args(&[(BANANA, 3), (SALAD, 1), (PHANTOM, 1)]),
     )
     .await
     .unwrap();
-    assert_eq!(result["verified_eans"], json!([BANANA, SALAD]));
-    assert_eq!(result["unverified_eans"], json!([PHANTOM]));
+    assert_eq!(result["verifiedEans"], json!([BANANA, SALAD]));
+    assert_eq!(result["unverifiedEans"], json!([PHANTOM]));
     let writes = api.mutations();
     assert_eq!(writes.len(), 2);
     let events = writes[0].body.as_ref().unwrap();
@@ -1827,7 +1822,7 @@ async fn batch_rejects_anonymous_and_incompatible_carts_before_writing() -> anyh
         assert!(
             call_tool(
                 &client,
-                "add_to_cart_batch",
+                "ensure_cart_items",
                 batch_args(&[(SALAD, 1), (BANANA, 2)])
             )
             .await
@@ -1850,7 +1845,7 @@ async fn batch_preflights_every_new_product_before_writing() -> anyhow::Result<(
         "9999999999999",
     ] {
         let args = batch_args(&[(SALAD, 1), (ean, 1)]);
-        let err = call_tool(&client, "add_to_cart_batch", args)
+        let err = call_tool(&client, "ensure_cart_items", args)
             .await
             .unwrap_err();
         assert!(err.contains(ean), "{err}");
@@ -1866,23 +1861,24 @@ async fn slow_batch_preserves_searches_before_assist_cancels() -> anyhow::Result
         let mut mock = MockApi::new();
         mock.delay = Duration::from_millis(millis);
         let (client, _) = connect(mock).await?;
+        let queries = ["a", "b", "c", "d", "e", "f", "g", "h"].map(|query| json!({"query":query}));
         let args = json!({
-            "store_id": STORE,
-            "queries": ["a", "b", "c", "d", "e", "f", "g", "h"],
+            "store_id":STORE,
+            "queries":queries,
             "use_history": true
         });
         let result = tokio::time::timeout(
             Duration::from_secs(30),
-            call_tool(&client, "search_products_batch", args),
+            call_tool(&client, "search_products", args),
         )
         .await?
         .unwrap();
         assert_eq!(result["results"].as_object().unwrap().len(), completed);
         assert_eq!(
-            result["unfinished_queries"].as_array().unwrap().len(),
+            result["unfinishedQueries"].as_array().unwrap().len(),
             8 - completed
         );
-        assert_eq!(result["history_unavailable"], true);
+        assert_eq!(result["historyUnavailable"], true);
     }
     Ok(())
 }
@@ -1899,10 +1895,10 @@ async fn lost_patch_response_still_reports_verified_lines() -> anyhow::Result<()
         {"ean": BANANA, "quantity": 2},
         {"ean": SALAD, "quantity": 1}
     ]});
-    let result = call_tool(&client, "add_to_cart_batch", args).await.unwrap();
-    assert_eq!(result["verified_eans"], json!([BANANA]));
-    assert_eq!(result["unverified_eans"], json!([SALAD]));
-    assert!(result["stopped_reason"].is_string());
+    let result = call_tool(&client, "ensure_cart_items", args).await.unwrap();
+    assert_eq!(result["verifiedEans"], json!([BANANA]));
+    assert_eq!(result["unverifiedEans"], json!([SALAD]));
+    assert!(result["stoppedReason"].is_string());
     assert_eq!(api.mutations().len(), 1);
     Ok(())
 }
@@ -1910,11 +1906,9 @@ async fn lost_patch_response_still_reports_verified_lines() -> anyhow::Result<()
 #[tokio::test]
 async fn batch_search_keeps_order_history_opt_in() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new()).await?;
-    let args = json!({"store_id":STORE,"queries":["salaatti"," salaatti "]});
-    let result = call_tool(&client, "search_products_batch", args)
-        .await
-        .unwrap();
-    assert!(result["delivered_orders_checked"].is_null());
+    let args = json!({"store_id":STORE,"queries":[{"query":"salaatti"}]});
+    let result = call_tool(&client, "search_products", args).await.unwrap();
+    assert!(result["deliveredOrdersChecked"].is_null());
     assert_eq!(api.calls().len(), 1);
     Ok(())
 }
@@ -1922,31 +1916,35 @@ async fn batch_search_keeps_order_history_opt_in() -> anyhow::Result<()> {
 #[tokio::test]
 async fn offers_only_respects_package_count_and_delivery_time() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new()).await?;
-    let mut args = json!({"query":"kahvi","store_id":"N999","offers_only":true});
+    let mut args = json!({"queries":[{"query":"kahvi","offers_only":true}],"store_id":"N999"});
     let view = call_tool(&client, "search_products", args.clone())
         .await
         .unwrap();
+    let view = &view["results"]["kahvi"];
     assert_eq!(view["totalHits"], 80);
     assert_eq!(view["scannedHits"], 2);
     assert_eq!(view["results"].as_array().unwrap().len(), 1);
     let first = &view["results"][0];
     assert_eq!(first["discounts"][0]["bundleSize"], 2);
     assert!(first["bestDeal"].is_null());
-    args["quantity"] = json!(1);
+    args["queries"][0]["quantity"] = json!(1);
     let view = call_tool(&client, "search_products", args.clone())
         .await
         .unwrap();
+    let view = &view["results"]["kahvi"];
     assert_eq!(view["results"], json!([]));
     assert_eq!(api.calls().len(), 2);
     args["include_personal_offers"] = json!(true);
     let view = call_tool(&client, "search_products", args.clone())
         .await
         .unwrap();
+    let view = &view["results"]["kahvi"];
     assert_eq!(view["results"][0]["bestDeal"]["source"], "omaPlussa");
     assert_eq!(view["results"][0]["bestDeal"]["totalCents"], 300);
     args["delivery_at"] = json!("2081-01-01T12:00:00+02:00");
-    args["quantity"] = json!(2);
+    args["queries"][0]["quantity"] = json!(2);
     let view = call_tool(&client, "search_products", args).await.unwrap();
+    let view = &view["results"]["kahvi"];
     assert_eq!(view["results"][0]["bestDeal"]["totalCents"], 800);
     assert!(api.mutations().is_empty());
     Ok(())
@@ -1955,8 +1953,8 @@ async fn offers_only_respects_package_count_and_delivery_time() -> anyhow::Resul
 #[tokio::test]
 async fn recipe_search_shares_one_account_lookup() -> anyhow::Result<()> {
     let (client, api) = connect(MockApi::new()).await?;
-    let view=call_tool(&client,"search_products_batch",json!({
-        "queries":["kahvi","suodatinkahvi","kahvi"],"store_id":"N999","include_personal_offers":true
+    let view=call_tool(&client,"search_products",json!({
+        "queries":[{"query":"kahvi"},{"query":"suodatinkahvi"}],"store_id":"N999","include_personal_offers":true
     })).await.unwrap();
     assert_eq!(api.calls().len(), 3);
     assert_eq!(api.calls()[2].path, "/kr-api/tos-offers");
@@ -1975,12 +1973,14 @@ async fn offer_lookup_failure_keeps_products_and_bad_inputs_make_no_requests() -
 {
     let (client, api) = connect(MockApi::new()).await?;
     for mut args in [
-        json!({"quantity":0}),
-        json!({"quantity":1000}),
+        json!({"queries":[{"query":"kahvi","quantity":0}]}),
+        json!({"queries":[{"query":"kahvi","quantity":1000}]}),
         json!({"delivery_at":"tomorrow"}),
         json!({"delivery_at":"2020-01-01T00:00:00Z"}),
     ] {
-        args["query"] = json!("kahvi");
+        if args.get("queries").is_none() {
+            args["queries"] = json!([{"query":"kahvi"}]);
+        }
         args["store_id"] = json!("N998");
         assert!(call_tool(&client, "search_products", args).await.is_err());
     }
@@ -1988,10 +1988,11 @@ async fn offer_lookup_failure_keeps_products_and_bad_inputs_make_no_requests() -
     let view = call_tool(
         &client,
         "search_products",
-        json!({"query":"kahvi","store_id":"N998","include_personal_offers":true}),
+        json!({"queries":[{"query":"kahvi"}],"store_id":"N998","include_personal_offers":true}),
     )
     .await
     .unwrap();
+    let view = &view["results"]["kahvi"];
     assert_eq!(view["personalOffersUnavailable"], true);
     assert_eq!(view["results"][0]["ean"], BANANA);
     Ok(())
@@ -2077,15 +2078,15 @@ async fn compare_matches_only_same_ingredient_category_and_unit() -> anyhow::Res
     let view = call_tool(&client, "compare_packages", args.clone())
         .await
         .unwrap();
-    assert_eq!(view["reference"]["total_cents"], 1198);
+    assert_eq!(view["reference"]["totalCents"], 1198);
     assert_eq!(view["reference"]["excess"], 200);
     let choices = view["alternatives"].as_array().unwrap();
     assert_eq!(choices.len(), 2);
     assert_eq!(choices[0]["packs"], 2);
-    assert_eq!(choices[0]["total_cents"], 800);
+    assert_eq!(choices[0]["totalCents"], 800);
     assert_eq!(choices[0]["product"]["bestDeal"]["source"], "plussa");
-    assert_eq!(choices[1]["total_cents"], 1099);
-    assert_eq!(choices[1]["savings_vs_reference_cents"], 99);
+    assert_eq!(choices[1]["totalCents"], 1099);
+    assert_eq!(choices[1]["savingsVsReferenceCents"], 99);
     assert_eq!(choices[1]["excess"], 0);
     assert_eq!(api.calls().len(), 1);
     for (field, val) in [
@@ -2130,12 +2131,10 @@ async fn history_rechecks_list_before_reusing_details() -> anyhow::Result<()> {
     let view = call_tool(&client, "get_recurring_products", json!({"store_id":STORE}))
         .await
         .unwrap();
-    assert_eq!(view, json!({"delivered_orders_checked":1,"products":[]}));
-    let args = json!({"store_id":STORE,"use_history":true,"queries":["salaatti"]});
-    let view = call_tool(&client, "search_products_batch", args)
-        .await
-        .unwrap();
-    assert_eq!(view["purchases_by_ean"], json!({(SALAD):1}));
+    assert_eq!(view, json!({"deliveredOrdersChecked":1,"products":[]}));
+    let args = json!({"store_id":STORE,"use_history":true,"queries":[{"query":"salaatti"}]});
+    let view = call_tool(&client, "search_products", args).await.unwrap();
+    assert_eq!(view["purchasesByEan"], json!({(SALAD):1}));
     let calls = api.calls();
     assert_eq!(
         calls
@@ -2155,7 +2154,7 @@ async fn history_rechecks_list_before_reusing_details() -> anyhow::Result<()> {
     let empty = call_tool(&client, "get_recurring_products", json!({"store_id":STORE}))
         .await
         .unwrap();
-    assert_eq!(empty, json!({"delivered_orders_checked":0,"products":[]}));
+    assert_eq!(empty, json!({"deliveredOrdersChecked":0,"products":[]}));
     assert!(api.mutations().is_empty());
     Ok(())
 }
@@ -2172,7 +2171,7 @@ async fn cart_comparison_can_save_money_without_losing_quantity() -> anyhow::Res
     assert_eq!(view["required"], 600);
     assert_eq!(best["product"]["ean"], "333");
     assert_eq!(best["packs"], 2);
-    assert_eq!(best["savings_vs_reference_cents"], 299);
+    assert_eq!(best["savingsVsReferenceCents"], 299);
     assert!(api.mutations().is_empty());
     Ok(())
 }
@@ -2195,7 +2194,7 @@ async fn ean_writes_reject_ambiguous_or_incompatible_lines() -> anyhow::Result<(
         let (client, api) = connect(api).await?;
         let error = call_tool(
             &client,
-            "add_to_cart",
+            "set_cart_item",
             json!({"store_id": STORE, "ean":ean, "quantity":3}),
         )
         .await
@@ -2216,7 +2215,7 @@ async fn ean_writes_detect_an_unchanged_existing_amount() -> anyhow::Result<()> 
     .await?;
     let error = call_tool(
         &client,
-        "add_to_cart",
+        "set_cart_item",
         json!({"store_id":STORE,"ean":BANANA,"quantity":2}),
     )
     .await

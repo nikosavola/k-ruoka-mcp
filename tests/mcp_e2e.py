@@ -90,7 +90,7 @@ class Server:
         res = r["result"]
         if res.get("isError"):
             return {"__error__": res["content"][0]["text"]}
-        return res.get("structuredContent") or json.loads(res["content"][0]["text"])
+        return res["structuredContent"]
 
     def close(self):
         self.p.stdin.close()
@@ -112,7 +112,7 @@ def summarise(cart):
 
 
 def amounts(cart):
-    return {i["itemId"]: i["amount"] for i in cart.get("items", [])}
+    return {i["ean"]: i["amount"] for i in cart.get("items", [])}
 
 
 print(f"binary:  {BINARY}")
@@ -129,14 +129,11 @@ names = sorted(t["name"] for t in s.call("tools/list", {})["result"]["tools"])
 expected = sorted([
     "compare_packages",
     "get_cart",
-    "add_to_cart",
-    "add_to_cart_batch",
-    "update_cart_item",
-    "remove_from_cart",
+    "set_cart_item",
+    "ensure_cart_items",
     "clear_cart",
     "auth_status",
     "search_products",
-    "search_products_batch",
     "search_stores",
     "get_personal_offers",
     "get_order",
@@ -174,10 +171,11 @@ if "__error__" not in stores:
     # The store this suite uses must be discoverable, or the tool is not much use.
     check(f"{STORE} is among them", any(r["storeId"] == STORE for r in found), str(found)[:200])
 
-hits = s.tool("search_products", store_id=STORE, query="banaani", limit=5)
+hits = s.tool("search_products", store_id=STORE, queries=[{"query": "banaani", "limit": 5}])
 check("search_products succeeded", "__error__" not in hits, str(hits)[:200])
 if "__error__" not in hits:
-    results = hits.get("results", [])
+    hits = hits["results"]["banaani"]
+    results = hits["results"]
     print(f"       totalHits={hits.get('totalHits')}, showing {len(results)}")
     check("respected the limit", len(results) <= 5, str(len(results)))
     check(
@@ -190,10 +188,10 @@ if "__error__" not in hits:
         any(r.get("price") is not None for r in results),
         str(results)[:200],
     )
-    # The point of the tool: an EAN it returns has to be one add_to_cart accepts.
+    # The point of the tool: an EAN it returns has to be one set_cart_item accepts.
     if results:
         searched_ean = results[0]["ean"]
-        added = s.tool("add_to_cart", store_id=STORE, ean=searched_ean, quantity=1)
+        added = s.tool("set_cart_item", store_id=STORE, ean=searched_ean, quantity=1)
         check(
             "a searched EAN is addable",
             "__error__" not in added
@@ -203,7 +201,7 @@ if "__error__" not in hits:
         s.tool("clear_cart", store_id=STORE)
 
 # Non-ASCII and spaces have to survive being put into the request URL.
-odd = s.tool("search_products", store_id=STORE, query="pirkka päärynä", limit=2)
+odd = s.tool("search_products", store_id=STORE, queries=[{"query": "pirkka päärynä", "limit": 2}])
 check("a Finnish term with spaces and diacritics works", "__error__" not in odd, str(odd)[:200])
 
 print("\n3. auth_status distinguishes anonymous from signed-in")
@@ -215,37 +213,37 @@ print("\n4. clear_cart, to start from a known state")
 cart = s.tool("clear_cart", store_id=STORE)
 check("cart is empty", not cart.get("items"), summarise(cart))
 
-print("\n5. add_to_cart")
-cart = s.tool("add_to_cart", store_id=STORE, ean=EAN, quantity=2)
+print("\n5. set_cart_item")
+cart = s.tool("set_cart_item", store_id=STORE, ean=EAN, quantity=2)
 print(f"       {summarise(cart)}")
 check("one line item", len(cart.get("items", [])) == 1)
 check("amount is 2", amounts(cart).get(EAN) == 2)
 check("total is now non-zero", cart["totals"]["grandTotal"] > 0)
 
-print("\n6. add_to_cart SETS the quantity, it does not accumulate")
+print("\n6. set_cart_item SETS the quantity, it does not accumulate")
 # K-Ruoka's own frontend never sends ADD-ITEM for an item already in the basket
 # (it switches to SET-ITEM-AMOUNT), so this is off the path the site exercises.
-cart = s.tool("add_to_cart", store_id=STORE, ean=EAN, quantity=2)
+cart = s.tool("set_cart_item", store_id=STORE, ean=EAN, quantity=2)
 check("re-adding 2 leaves 2, not 4", amounts(cart).get(EAN) == 2, summarise(cart))
-cart = s.tool("add_to_cart", store_id=STORE, ean=EAN, quantity=3)
+cart = s.tool("set_cart_item", store_id=STORE, ean=EAN, quantity=3)
 check("adding 3 sets it to 3", amounts(cart).get(EAN) == 3, summarise(cart))
 
-print("\n7. update_cart_item")
-cart = s.tool("update_cart_item", store_id=STORE, item_id=EAN, quantity=5)
+print("\n7. set_cart_item")
+cart = s.tool("set_cart_item", store_id=STORE, item_id=cart["items"][0]["itemId"], quantity=5)
 check("quantity becomes 5", amounts(cart).get(EAN) == 5, summarise(cart))
 
-print("\n8. update_cart_item with quantity 0 removes the item")
-cart = s.tool("update_cart_item", store_id=STORE, item_id=EAN, quantity=0)
+print("\n8. set_cart_item with quantity 0 removes the item")
+cart = s.tool("set_cart_item", store_id=STORE, item_id=cart["items"][0]["itemId"], quantity=0)
 check("item is gone", EAN not in amounts(cart), summarise(cart))
 
-print("\n9. remove_from_cart")
-s.tool("add_to_cart", store_id=STORE, ean=EAN, quantity=1)
-cart = s.tool("remove_from_cart", store_id=STORE, item_id=EAN)
-check("cart is empty again", not cart.get("items"), summarise(cart))
+print("\n9. A signed-out batch must leave the cart empty")
+rejected = s.tool("ensure_cart_items", store_id=STORE, items=[{"ean": EAN, "quantity": 1}])
+check("anonymous batch rejected", "__error__" in rejected)
+check("cart still empty", not s.tool("get_cart", store_id=STORE).get("items"))
 
 print("\n10. two distinct items, then clear_cart")
-s.tool("add_to_cart", store_id=STORE, ean=EAN, quantity=1)
-cart = s.tool("add_to_cart", store_id=STORE, ean=EAN2, quantity=1)
+s.tool("set_cart_item", store_id=STORE, ean=EAN, quantity=1)
+cart = s.tool("set_cart_item", store_id=STORE, ean=EAN2, quantity=1)
 print(f"       {summarise(cart)}")
 check("two line items", len(cart.get("items", [])) == 2)
 cart = s.tool("clear_cart", store_id=STORE)
@@ -254,7 +252,7 @@ check("cleared", not cart.get("items") and cart["totals"]["grandTotal"] == 0, su
 print("\n11. an unknown itemId fails loudly rather than silently no-opping")
 # K-Ruoka answers 200-with-cart-unchanged for a REMOVE-ITEM it does not
 # recognise, so without a guard a caller who passed an EAN would see success.
-r = s.tool("remove_from_cart", store_id=STORE, item_id="not-a-real-item")
+r = s.tool("set_cart_item", store_id=STORE, item_id="not-a-real-item", quantity=0)
 check("returns an error", "__error__" in r, str(r)[:120])
 check("names the offending id", "not-a-real-item" in str(r.get("__error__", "")))
 
@@ -262,14 +260,14 @@ print("\n12. inputs K-Ruoka would accept but that mean nothing useful")
 # All four of these are cases where K-Ruoka answers 200 and does something
 # unhelpful, so a silent success would be the wrong contract.
 s.tool("clear_cart", store_id=STORE)
-r = s.tool("add_to_cart", store_id=STORE, ean=EAN, quantity=0)
+r = s.tool("set_cart_item", store_id=STORE, ean=EAN, quantity=0)
 check("add quantity=0 is rejected", "__error__" in r, str(r)[:100])
-r = s.tool("add_to_cart", store_id=STORE, ean=EAN, quantity=-5)
+r = s.tool("set_cart_item", store_id=STORE, ean=EAN, quantity=-5)
 check("add quantity=-5 is rejected", "__error__" in r, str(r)[:100])
 check("cart untouched by the rejected adds", not s.tool("get_cart", store_id=STORE).get("items"))
 
 # ADD-ITEM accepts any barcode and inserts "Tuntematon tuote"/"Unknown product".
-r = s.tool("add_to_cart", store_id=STORE, ean="0000000000000", quantity=1)
+r = s.tool("set_cart_item", store_id=STORE, ean="0000000000000", quantity=1)
 check("unknown EAN is rejected", "__error__" in r, str(r)[:100])
 check(
     "...and rolled back out of the cart",
@@ -277,17 +275,12 @@ check(
     summarise(s.tool("get_cart", store_id=STORE)),
 )
 
-# The 999 cap is K-Ruoka's, and it is claimed in the tool descriptions, so pin it.
-cart = s.tool("add_to_cart", store_id=STORE, ean=EAN, quantity=1e9)
-check(
-    "absurd quantity is clamped to 999, and the cart shows the truth",
-    amounts(cart).get(EAN) == 999,
-    summarise(cart),
-)
-s.tool("clear_cart", store_id=STORE)
+r = s.tool("set_cart_item", store_id=STORE, ean=EAN, quantity=1000)
+check("quantity above 999 rejected", "__error__" in r)
+check("cart still empty", not s.tool("get_cart", store_id=STORE).get("items"))
 
-s.tool("add_to_cart", store_id=STORE, ean=EAN, quantity=1)
-r = s.tool("update_cart_item", store_id=STORE, item_id=EAN, quantity=-3)
+cart = s.tool("set_cart_item", store_id=STORE, ean=EAN, quantity=1)
+r = s.tool("set_cart_item", store_id=STORE, item_id=cart["items"][0]["itemId"], quantity=-3)
 check("update quantity=-3 is rejected", "__error__" in r, str(r)[:100])
 check("...and the item is still there", amounts(s.tool("get_cart", store_id=STORE)).get(EAN) == 1)
 s.tool("clear_cart", store_id=STORE)
@@ -319,7 +312,7 @@ for _ in range(4):
 check("4 parallel get_cart calls all succeeded", all(got), str(got))
 
 print("\n14. the session survives a process restart")
-s.tool("add_to_cart", store_id=STORE, ean=EAN, quantity=3)
+s.tool("set_cart_item", store_id=STORE, ean=EAN, quantity=3)
 s.close()
 s = Server()
 cart = s.tool("get_cart", store_id=STORE)

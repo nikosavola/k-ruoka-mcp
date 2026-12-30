@@ -117,12 +117,14 @@ impl CartServer {
 }
 
 #[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Recurring {
     delivered_orders_checked: usize,
     products: Vec<Frequent>,
 }
 
 #[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 struct Frequent {
     ean: String,
     name: String,
