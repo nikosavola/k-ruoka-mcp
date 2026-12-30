@@ -92,46 +92,46 @@ impl<'a> Cart<'a> {
                 },
             },
         };
-        let basket = self.mutate(store_id, &[event]).await?;
-
-        // `ADD-ITEM` accepts any EAN and inserts "Tuntematon tuote" for one it does
-        // not recognise, so an unknown barcode looks like a success. Undo it and say
-        // so, rather than leaving a phantom line in the user's cart.
-        // "The call returned 200" is not evidence the item is in the cart -- that is
-        // the recurring failure mode of this API, so check rather than
-        // assume.
-        let Some(added) = basket.items.iter().find(|i| i.ean == ean) else {
+        let before = self.active(store_id).await?;
+        if let Some(line) = line_by_ean(&before, ean)?
+            && (!line.is_known_product() || line.amount_info.unit != unit)
+        {
+            return Err(ApiError::InvalidRequest(format!(
+                "EAN {ean} already has an unknown product or a different unit. Check get_cart and use item_id."
+            )));
+        }
+        let basket = self.apply(&before.id, &[event]).await?;
+        let Some(added) = line_by_ean(&basket, ean)? else {
             return Err(ApiError::Other(anyhow::anyhow!(
                 "K-Ruoka accepted the add for EAN {ean} but the item is not in the cart it \
                  returned. Nothing was changed as far as can be told; check the cart."
             )));
         };
         if !added.is_known_product() {
-            let item_id = added.id.clone();
-            // Roll back through the basket id already in hand rather than `remove`,
-            // which would issue another read; tool calls run concurrently and there
-            // is no reason to widen that window.
-            let undo = BasketEvent::RemoveItem {
-                item_id: item_id.clone(),
-            };
-            // Check the returned basket, not the status. `REMOVE-ITEM` is one of the
-            // calls known to answer 200 while changing nothing, and a phantom item is
-            // exactly the off-the-tested-path case where that is most plausible. On
-            // `is_ok()` alone this would report "nothing was added" while leaving
-            // "Tuntematon tuote" in a real cart -- the outcome this whole check exists
-            // to prevent.
-            let rolled_back = self
-                .apply(&basket.id, &[undo])
-                .await
-                .is_ok_and(|after| !after.items.iter().any(|i| i.id == item_id));
+            let item_id = &added.id;
+            // Only undo a placeholder we can identify as a new line in this basket.
+            let rolled_back = basket.id == before.id
+                && !item_id.is_empty()
+                && !before
+                    .items
+                    .iter()
+                    .any(|i| i.id == *item_id || i.ean == ean)
+                && self
+                    .apply(
+                        &before.id,
+                        &[BasketEvent::RemoveItem {
+                            item_id: item_id.clone(),
+                        }],
+                    )
+                    .await
+                    .is_ok_and(|after| {
+                        after.id == before.id && !after.items.iter().any(|i| i.id == *item_id)
+                    });
             return Err(ApiError::InvalidRequest(if rolled_back {
                 format!("K-Ruoka has no product with EAN {ean}; nothing was added.")
             } else {
-                // Never fail silently leaving junk behind -- that is the whole
-                // point of this check.
                 format!(
-                    "K-Ruoka has no product with EAN {ean}. It was added to the cart as \
-                     \"Unknown product\" and could not be removed again. Remove it using item_id={item_id}."
+                    "K-Ruoka has no product with EAN {ean}. The unknown line could not be removed safely. Check get_cart for item_id={item_id}."
                 )
             }));
         }
@@ -219,6 +219,17 @@ fn clarify_store_error(e: ApiError, store_id: &str) -> ApiError {
         },
         _ => e,
     }
+}
+
+fn line_by_ean<'a>(basket: &'a Basket, ean: &str) -> Result<Option<&'a BasketItem>, ApiError> {
+    let mut lines = basket.items.iter().filter(|i| i.ean == ean);
+    let first = lines.next();
+    if lines.next().is_some() {
+        return Err(ApiError::InvalidRequest(format!(
+            "Several lines have EAN {ean}. Check get_cart and use item_id."
+        )));
+    }
+    Ok(first)
 }
 
 /// Resolve an item id against the cart, refusing one that is not there.
