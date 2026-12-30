@@ -127,6 +127,7 @@ check(
 )
 names = sorted(t["name"] for t in s.call("tools/list", {})["result"]["tools"])
 expected = sorted([
+    "compare_packages",
     "get_cart",
     "add_to_cart",
     "add_to_cart_batch",

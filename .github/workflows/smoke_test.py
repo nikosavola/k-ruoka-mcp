@@ -36,6 +36,7 @@ EXPECTED_TOOLS = sorted([
     "auth_status",
     "cancel_login",
     "clear_cart",
+    "compare_packages",
     "get_cart",
     "get_order",
     "get_personal_offers",

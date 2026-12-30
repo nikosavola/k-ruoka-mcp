@@ -302,6 +302,8 @@ pub struct ProductHit {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchProduct {
+    pub ingredient_id: Option<String>,
+    pub category: Option<Category>,
     pub store: Option<SearchStore>,
     #[serde(default)]
     pub ean: String,
@@ -318,6 +320,12 @@ pub struct SearchProduct {
     /// that it has to be optional.
     #[serde(default)]
     pub mobilescan: Option<MobileScan>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Category {
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -392,6 +400,8 @@ pub struct NormalPrice {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct UnitPrice {
+    #[serde(rename = "contentSize")]
+    pub content_size: Option<f64>,
     #[serde(default)]
     pub value: Option<f64>,
     #[serde(default)]
@@ -412,6 +422,8 @@ pub struct ProductSearchView {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProductView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ingredient_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub best_deal: Option<discounts::Estimate>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -453,6 +465,7 @@ impl From<SearchProduct> for ProductView {
             .and_then(|m| m.pricing.as_ref())
             .and_then(|p| p.normal.as_ref());
         Self {
+            ingredient_id: p.ingredient_id,
             best_deal: None,
             discounts: vec![],
             ean: p.ean,

@@ -1,6 +1,7 @@
 //! The cart tool surface.
 
 mod batch;
+mod packages;
 use crate::types::{PersonalOffer, discounts::Pricing};
 use jiff::Timestamp;
 use std::path::PathBuf;
@@ -451,6 +452,17 @@ fn to_tool_failure(e: ApiError) -> ToolFailure {
 
 #[tool_router]
 impl CartServer {
+    #[tool(
+        annotations(read_only_hint = true, idempotent_hint = true),
+        description = "Find up to five cheaper packs in the first 50 hits for a reference EAN with ingredientId from search_products. Compares minimum whole packs per EAN using catalog prices. Set include_personal_offers for OmaPlussa. Give a Finnish query and either grams, millilitres, or from_cart=true for one current cart line. Same ingredient ID and category are clues only. Check fat content, dietary constraints and organic labels before suggesting swaps. Estimates assume Plussa eligibility, no shared discounts or stacking. Never changes the cart."
+    )]
+    async fn compare_packages(
+        &self,
+        Parameters(args): Parameters<packages::Request>,
+    ) -> Result<Json<packages::Comparison>, ToolFailure> {
+        self.compare(args).await.map(Json)
+    }
+
     #[tool(
         annotations(read_only_hint = true, idempotent_hint = true),
         description = "Search 1 to 8 Finnish product queries in one store. Set use_history=true to count past purchases of these available EANs in up to five recent delivered orders. Counts are preferences only. Retry only unfinished_queries in smaller batches. Missing history is not a negative preference. Discounts are online bundle totals in euro cents. Plussa requires membership. Set include_personal_offers for OmaPlussa. bestDeal assumes one package per EAN. Shared personalOfferIndex means shared uses. Recheck larger quantities with search_products."
