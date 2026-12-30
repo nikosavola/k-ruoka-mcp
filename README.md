@@ -189,6 +189,7 @@ open validation questions, see [issue #51](https://github.com/nikosavola/k-ruoka
 | `get_personal_offers(store_id?)` | Lists your OmaPlussa offers. |
 | `list_shopping_lists(store_id?)` | Lists saved shopping lists (ostoslistat) with each `listId` and item count. |
 | `get_shopping_list(list_id, store_id?)` | Reads a saved list without changing it or your cart. |
+| `get_recurring_products(store_id?)` | Shows items ordered by the piece in at least three of the last five delivered orders for this store among the latest twelve orders. Typical quantity is the lower median. Check availability and the cart before reordering. Batch search with history and recurring products refresh the order list and can reuse details in memory for 15 minutes. |
 | `list_orders(offset?, limit?)` | Lists your past web orders, newest first. |
 | `get_order(order_id?)` | Shows one past order with its items, or the newest one. |
 | `auth_status(store_id?)` | Tells whether the saved session is still signed in. |

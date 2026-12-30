@@ -146,26 +146,14 @@ impl CartServer {
         if candidates.is_empty() {
             return Ok((0, BTreeMap::new()));
         }
-        let history = self.history();
-        let page = history.list(0, Some(12)).await?;
+        let orders = self.delivered(store).await?;
         let mut counts = BTreeMap::new();
-        let mut n = 0;
-        for order in page
-            .data
-            .iter()
-            .filter(|o| o.store_id == store && o.order_status.as_deref() == Some("ORDER_DELIVERED"))
-            .take(5)
-        {
-            let detail = history.order(&order.order_id).await?;
-            let mut seen = HashSet::new();
-            for item in &detail.items {
-                if candidates.contains(item.ean.as_str()) && seen.insert(&item.ean) {
-                    *counts.entry(item.ean.clone()).or_default() += 1;
-                }
+        for order in &orders {
+            for ean in order.eans().filter(|ean| candidates.contains(ean)) {
+                *counts.entry(ean.to_owned()).or_default() += 1;
             }
-            n += 1;
         }
-        Ok((n, counts))
+        Ok((orders.len(), counts))
     }
 
     async fn validate_packages(&self, store: &str, lines: &[Line]) -> Result<(), ToolFailure> {

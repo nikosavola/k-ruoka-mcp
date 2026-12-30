@@ -170,6 +170,7 @@ Etäasiakkaiden asetukset löytyvät [englanninkielisestä Streamable HTTP -ohje
 | `get_personal_offers(store_id?)` | Listaa OmaPlussa-etusi. |
 | `list_shopping_lists(store_id?)` | Näyttää tallennettujen ostoslistojen nimet, tunnisteet (`listId`) ja tuoterivien määrät. |
 | `get_shopping_list(list_id, store_id?)` | Näyttää ostoslistan sisällön muuttamatta listaa tai ostoskoria. |
+| `get_recurring_products(store_id?)` | Näyttää vähintään kolmessa tilauksessa kappaleittain ostetut tuotteet. Mukana on 12 uusimmasta tilauksesta enintään viisi tästä kaupasta toimitettua tilausta. Tyypillinen määrä on alempi mediaani. Tarkista saatavuus ja ostoskori ennen tilaamista. Tilauslista haetaan aina uudelleen. Tilaustietoja voidaan käyttää muistista 15 minuutin ajan. |
 | `list_orders(offset?, limit?)` | Listaa aiemmat verkkotilauksesi uusimmasta alkaen. |
 | `get_order(order_id?)` | Näyttää yhden aiemman tilauksen tuotteineen tai uusimman tilauksen. |
 | `auth_status(store_id?)` | Kertoo, onko tallennettu istunto yhä kirjautunut. |

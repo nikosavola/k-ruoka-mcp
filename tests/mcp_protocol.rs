@@ -65,6 +65,7 @@ async fn advertises_itself_and_its_tools() -> anyhow::Result<()> {
             "get_cart",
             "get_order",
             "get_personal_offers",
+            "get_recurring_products",
             "get_shopping_list",
             "get_store_offers",
             "list_orders",
@@ -2119,6 +2120,42 @@ async fn comparison_preserves_cart_quantity_and_skips_existing_alternatives() ->
     assert_eq!(view["required"], 800);
     assert_eq!(view["reference"]["packs"], 2);
     assert_eq!(view["alternatives"], json!([]));
+    assert!(api.mutations().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn history_rechecks_list_before_reusing_details() -> anyhow::Result<()> {
+    let (client, api) = connect(MockApi::new()).await?;
+    let view = call_tool(&client, "get_recurring_products", json!({"store_id":STORE}))
+        .await
+        .unwrap();
+    assert_eq!(view, json!({"delivered_orders_checked":1,"products":[]}));
+    let args = json!({"store_id":STORE,"use_history":true,"queries":["salaatti"]});
+    let view = call_tool(&client, "search_products_batch", args)
+        .await
+        .unwrap();
+    assert_eq!(view["purchases_by_ean"], json!({(SALAD):1}));
+    let calls = api.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.path.contains("shoppinghistory?"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.path.contains("shoppinghistory/"))
+            .count(),
+        1
+    );
+    let _ = api.clone().without_orders();
+    let empty = call_tool(&client, "get_recurring_products", json!({"store_id":STORE}))
+        .await
+        .unwrap();
+    assert_eq!(empty, json!({"delivered_orders_checked":0,"products":[]}));
     assert!(api.mutations().is_empty());
     Ok(())
 }

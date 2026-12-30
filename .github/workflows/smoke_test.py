@@ -40,6 +40,7 @@ EXPECTED_TOOLS = sorted([
     "get_cart",
     "get_order",
     "get_personal_offers",
+    "get_recurring_products",
     "get_shopping_list",
     "get_store_offers",
     "list_orders",

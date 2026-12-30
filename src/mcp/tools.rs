@@ -2,6 +2,7 @@
 
 mod batch;
 mod packages;
+mod recurring;
 use crate::types::{PersonalOffer, discounts::Pricing};
 use jiff::Timestamp;
 use std::path::PathBuf;
@@ -275,8 +276,7 @@ pub struct CartServer {
     /// so rather than being absent, since a missing tool is harder to explain than one
     /// that tells you why it cannot help.
     login: Option<Arc<dyn LoginFlow>>,
-    /// Shared across all clones so a `set_default_store` call persists for the life
-    /// of the server, regardless of which clone handles the next tool call.
+    recent: Arc<tokio::sync::Mutex<Vec<Arc<recurring::Delivered>>>>,
     writes: Arc<tokio::sync::Mutex<()>>,
     default_store: Arc<Mutex<Option<String>>>,
     /// Where to persist the default store between restarts. `None` in test/embedded
@@ -323,6 +323,7 @@ impl CartServer {
             api,
             login: None,
             writes: Arc::default(),
+            recent: Arc::default(),
             default_store: Arc::new(Mutex::new(None)),
             store_path: None,
             tool_router: Self::tool_router(),
@@ -334,6 +335,7 @@ impl CartServer {
             api,
             login: Some(login),
             writes: Arc::default(),
+            recent: Arc::default(),
             default_store: Arc::new(Mutex::new(None)),
             store_path: None,
             tool_router: Self::tool_router(),
@@ -452,6 +454,22 @@ fn to_tool_failure(e: ApiError) -> ToolFailure {
 
 #[tool_router]
 impl CartServer {
+    #[tool(
+        annotations(read_only_hint = true, idempotent_hint = true),
+        description = "List products ordered as pieces at least three times in up to five delivered orders for this store among the latest twelve orders. Typical pieces is the lower median. Frequency is not a prediction of need. Check the cart and availability and ask before restocking."
+    )]
+    async fn get_recurring_products(
+        &self,
+        Parameters(arg): Parameters<StoreArg>,
+    ) -> Result<Json<recurring::Recurring>, ToolFailure> {
+        let store = self.resolve_store(arg.store_id)?;
+        let orders = tokio::time::timeout(Duration::from_secs(24), self.delivered(&store))
+            .await
+            .map_err(|_| ToolFailure("Order history lookup timed out.".into()))?
+            .map_err(to_tool_failure)?;
+        Ok(Json(recurring::summarize(&orders)))
+    }
+
     #[tool(
         annotations(read_only_hint = true, idempotent_hint = true),
         description = "Find up to five cheaper packs in the first 50 hits for a reference EAN with ingredientId from search_products. Compares minimum whole packs per EAN using catalog prices. Set include_personal_offers for OmaPlussa. Give a Finnish query and either grams, millilitres, or from_cart=true for one current cart line. Same ingredient ID and category are clues only. Check fat content, dietary constraints and organic labels before suggesting swaps. Estimates assume Plussa eligibility, no shared discounts or stacking. Never changes the cart."
