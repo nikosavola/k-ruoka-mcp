@@ -66,6 +66,8 @@ Only the browser is faked, at the `KrApi` seam. That makes them fast and repeata
 lets them reach states an anonymous session never sees: a signed-in account, an expired
 session, a Cloudflare block.
 
+For a read-only latency sample, run `K_RUOKA_PROFILE=$(mktemp -d) cargo test --test shopping_latency -- --ignored --nocapture`. The first single search includes browser startup. Set `K_RUOKA_BENCH_PREWARM=1` to time page startup separately before the first search. The three-query batch uses the same browser. Each case reports the first call separately from the median and range of five repeats, with normal request spacing. To include order history, set `K_RUOKA_BENCH_HISTORY=1` and point `K_RUOKA_PROFILE` to an idle signed-in profile. The benchmark prints timings only.
+
 Two habits worth keeping:
 
 - **Assert on the request sent, not just the result returned.** A bug that set the wrong
