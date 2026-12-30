@@ -2176,3 +2176,52 @@ async fn cart_comparison_can_save_money_without_losing_quantity() -> anyhow::Res
     assert!(api.mutations().is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn ean_writes_reject_ambiguous_or_incompatible_lines() -> anyhow::Result<()> {
+    for (api, ean) in [
+        (MockApi::new().with_item(PHANTOM, 1.0, "kpl"), PHANTOM),
+        (
+            MockApi::new().with_item(LOOSE_MINCE, 1.5, "kg"),
+            LOOSE_MINCE,
+        ),
+        (
+            MockApi::new()
+                .with_item(BANANA, 1.0, "kpl")
+                .with_item(BANANA, 2.0, "kpl"),
+            BANANA,
+        ),
+    ] {
+        let (client, api) = connect(api).await?;
+        let error = call_tool(
+            &client,
+            "add_to_cart",
+            json!({"store_id": STORE, "ean":ean, "quantity":3}),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("item_id"), "{error}");
+        assert!(api.mutations().is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ean_writes_detect_an_unchanged_existing_amount() -> anyhow::Result<()> {
+    let (client, api) = connect(
+        MockApi::new()
+            .with_item(BANANA, 4.0, "kpl")
+            .deaf_to("ADD-ITEM"),
+    )
+    .await?;
+    let error = call_tool(
+        &client,
+        "add_to_cart",
+        json!({"store_id":STORE,"ean":BANANA,"quantity":2}),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("shows 4"), "{error}");
+    assert_eq!(api.events(), ["ADD-ITEM"]);
+    Ok(())
+}
