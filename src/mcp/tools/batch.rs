@@ -6,6 +6,7 @@ use std::time::Duration;
 use tokio::time::{Instant, timeout_at};
 
 use super::{CartServer, ToolFailure, delivery_time, to_tool_failure};
+use crate::browser::catalog::{Catalog, MAX_LIMIT};
 use crate::types::discounts::Pricing;
 use crate::types::{AmountInfo, Basket, BasketEvent, DEFAULT_UNIT, NewItem, ProductSearchView};
 use jiff::Timestamp;
@@ -76,6 +77,60 @@ pub struct Outcome {
     stopped_reason: Option<String>,
 }
 
+impl SearchTerm {
+    async fn offers(
+        &self,
+        catalog: &Catalog<'_>,
+        pricing: &Pricing<'_>,
+        mut view: ProductSearchView,
+        limit: usize,
+        deadline: Instant,
+    ) -> ProductSearchView {
+        let mut seen = HashSet::new();
+        let mut stable_total = true;
+        let mut filter = |page: &mut ProductSearchView| {
+            page.results.retain(|p| {
+                if p.ean.is_empty() || !seen.insert(p.ean.clone()) {
+                    return false;
+                }
+                if self.quantity.is_some() {
+                    p.best_deal.is_some()
+                } else {
+                    !p.discounts.is_empty()
+                }
+            });
+        };
+        filter(&mut view);
+        // Keep broad queries from exhausting the shared Assist deadline.
+        for offset in [MAX_LIMIT, 2 * MAX_LIMIT] {
+            if view.results.len() >= limit
+                || view.scanned_hits != offset as usize
+                || view.total_hits <= u64::from(offset)
+            {
+                break;
+            }
+            let next = catalog.product_page(pricing.store, self.query.trim(), offset, MAX_LIMIT);
+            let Ok(Ok(found)) = timeout_at(deadline, next).await else {
+                break;
+            };
+            stable_total &= found.total_hits == view.total_hits;
+            let mut page = pricing.search(found);
+            filter(&mut page);
+            view.scanned_hits += page.scanned_hits;
+            view.results.extend(page.results);
+        }
+        view.offers_exhaustive = Some(
+            stable_total
+                && seen.len() == view.scanned_hits
+                && view.personal_offers_unavailable != Some(true)
+                && view.scanned_hits as u64 == view.total_hits
+                && view.results.len() <= limit,
+        );
+        view.results.truncate(limit);
+        view
+    }
+}
+
 impl CartServer {
     pub(super) async fn batch_search(&self, args: Search) -> Result<Matches, ToolFailure> {
         let store = self.resolve_store(args.store_id)?;
@@ -104,23 +159,23 @@ impl CartServer {
         }
         // Assist cancels the entire tool at 30 seconds, including transport time.
         let deadline = Instant::now() + Duration::from_secs(24);
-        let mut results = BTreeMap::new();
+        let mut pages = Vec::new();
         let mut unfinished_queries = Vec::new();
         let catalog = self.catalog();
         let mut queries = args.queries.iter();
         while let Some(q) = queries.next() {
             let query = q.query.trim();
             let limit = q.limit.unwrap_or(default_limit);
-            match timeout_at(
-                deadline,
-                catalog.search_products(&store, query, Some(limit)),
-            )
-            .await
-            {
+            let scan = if q.offers_only == Some(true) {
+                MAX_LIMIT
+            } else {
+                limit
+            };
+            match timeout_at(deadline, catalog.search_products(&store, query, Some(scan))).await {
                 Ok(Ok(found)) => {
-                    results.insert(query.to_owned(), (found, q));
+                    pages.push((query, found, q, limit));
                 }
-                Ok(Err(err)) if results.is_empty() => return Err(to_tool_failure(err)),
+                Ok(Err(err)) if pages.is_empty() => return Err(to_tool_failure(err)),
                 _ => {
                     unfinished_queries.push(query.to_owned());
                     unfinished_queries.extend(queries.map(|q| q.query.trim().to_owned()));
@@ -136,21 +191,23 @@ impl CartServer {
             )
             .await;
         let at = at.unwrap_or_else(Timestamp::now);
-        let results = results
-            .into_iter()
-            .map(|(query, (found, q))| {
-                let mut view = Pricing {
-                    store: &store,
-                    at,
-                    personal: &personal,
-                    quantity: q.quantity.unwrap_or(1),
-                }
-                .search(found);
-                view.personal_offers_unavailable = unavailable;
-                super::filter_offers(&mut view, q.offers_only, q.quantity);
-                (query, view)
-            })
-            .collect();
+        let mut results = BTreeMap::new();
+        for (query, found, q, limit) in pages {
+            let pricing = Pricing {
+                store: &store,
+                at,
+                personal: &personal,
+                quantity: q.quantity.unwrap_or(1),
+            };
+            let mut view = pricing.search(found);
+            view.personal_offers_unavailable = unavailable;
+            if q.offers_only == Some(true) {
+                view = q
+                    .offers(&catalog, &pricing, view, limit as usize, deadline)
+                    .await;
+            }
+            results.insert(query.to_owned(), view);
+        }
         let mut matches = Matches {
             results,
             unfinished_queries,

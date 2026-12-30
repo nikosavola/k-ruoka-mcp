@@ -339,7 +339,53 @@ fn mock_failure(kind: &str) -> ApiError {
     }
 }
 
+fn paged_offers(path: &str) -> Option<Value> {
+    let (term, params) = path
+        .strip_prefix("/kr-api/v2/product-search/")?
+        .split_once('?')?;
+    let offset = params
+        .split_once("offset=")?
+        .1
+        .split_once('&')?
+        .0
+        .parse::<usize>()
+        .ok()?;
+    let total = match term {
+        "missingTotal" => return Some(json!({"result":[]})),
+        "missingHits" => return Some(json!({"totalHits":0})),
+        "empty" => 0,
+        "paged" => 52,
+        "moving" => 52 + usize::from(offset > 0),
+        "repeat" => 100,
+        "long" => 151,
+        _ => return None,
+    };
+    let mut result = Vec::new();
+    for i in offset..total.min(offset + 50) {
+        let n = if term == "repeat" { i % 50 } else { i };
+        let mut hit = sample_product(&format!("64104050{n:05}"));
+        if !matches!(n, 10 | 50 | 51) {
+            hit["product"]["mobilescan"]["pricing"]["batch"] = Value::Null;
+        }
+        result.push(hit);
+    }
+    Some(json!({"totalHits":total, "result":result}))
+}
+
+fn sample_product(ean: &str) -> Value {
+    json!({"product":{"store":{"id":STORE,"isLocal":false},"ean":ean,"isAvailable":true,
+    "mobilescan":{"discountLimited":false,"pricing":{
+        "normal":{"price":5.00,"unit":"kpl","soldBy":{"kind":"piece"},"isApproximate":false},
+        "batch":{"campaignId":"42","discountSource":"SAP","price":8.00,"amount":2,"unit":"kpl","isApproximate":false,"soldBy":{"kind":"piece"},
+            "discountType":"PLUSSA","discountAvailability":{"web":true},
+            "startDate":"2020-01-01T00:00:00Z","endDate":"2090-01-01T00:00:00Z"}
+    }}}})
+}
+
 fn package_lookup(path: &str) -> Option<Value> {
+    if let Some(page) = paged_offers(path) {
+        return Some(page);
+    }
     if path.starts_with("/kr-api/v2/product-search/jauheliha?") {
         let pack = |ean: &str, ingredient: &str, path: &str, price: f64, size: f64, unit: &str| {
             json!({

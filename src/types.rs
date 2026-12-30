@@ -288,9 +288,7 @@ impl From<Basket> for CartView {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProductSearchResponse {
-    #[serde(default)]
     pub result: Vec<ProductHit>,
-    #[serde(default)]
     pub total_hits: u64,
 }
 
@@ -413,6 +411,8 @@ pub struct UnitPrice {
 pub struct ProductSearchView {
     pub scanned_hits: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub offers_exhaustive: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub personal_offers_unavailable: Option<bool>,
     /// How many the catalogue holds in total, which is usually far more than `results`.
     pub total_hits: u64,
@@ -450,6 +450,7 @@ impl From<ProductSearchResponse> for ProductSearchView {
     fn from(r: ProductSearchResponse) -> Self {
         Self {
             scanned_hits: r.result.len(),
+            offers_exhaustive: None,
             personal_offers_unavailable: None,
             total_hits: r.total_hits,
             results: r.result.into_iter().map(|h| h.product.into()).collect(),

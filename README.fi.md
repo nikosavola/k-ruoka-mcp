@@ -175,7 +175,7 @@ Etäasiakkaiden asetukset löytyvät [englanninkielisestä Streamable HTTP -ohje
 
 Tuotehaku näyttää normaalihinnan. Valinta `include_personal_offers=true` yhdistää OmaPlussa-edut tuotteisiin EAN-koodin perusteella. Ilman kirjautumista lista voi olla tyhjä. Anna tuleva toimitusaika kentässä `delivery_at` RFC3339-muodossa aikavyöhykkeineen. Hinnat ovat arvioita. Plussa-hinta edellyttää jäsenyyttä.
 
-Hae esimerkiksi sanalla `kahvi` ja valinnoilla `offers_only=true` ja `limit=50`. Kenttä `scannedHits` kertoo tarkistettujen tuotteiden määrän. Valinnalla `quantity=2` näet tarjoukset, joilla säästät ostaessasi tasan kaksi pakettia. Kokonaishinta `bestDeal.totalCents` sisältää myös normaalihintaiset pakkaukset. Jos määrä puuttuu, oletus on yksi pakkaus. Vertaa tuotteita erikseen. Saman vastauksen tuotteilla, joiden `personalOfferIndex` on sama, on yhteinen käyttöraja.
+Hae esimerkiksi sanalla `kahvi` ja valinnoilla `offers_only=true` ja `limit=50`. Kenttä `scannedHits` kertoo tarkistettujen tuotteiden määrän. Valinnalla `quantity=2` näet tarjoukset, joilla säästät ostaessasi tasan kaksi pakettia. Kokonaishinta `bestDeal.totalCents` sisältää myös normaalihintaiset pakkaukset. Jos määrä puuttuu, oletus on yksi pakkaus. Vertaa tuotteita erikseen. Saman vastauksen tuotteilla, joiden `personalOfferIndex` on sama, on yhteinen käyttöraja. Haku käy läpi enintään kolme 50 tuotteen sivua hakusanaa kohden. Jos `offersExhaustive` on epätosi, tarjouksia voi olla lisää.
 
 Kori kuuluu kauppaan, joten korityökalut tarvitsevat `store_id`-tunnuksen. Esimerkiksi
 `N137` on K-Citymarket Helsinki Ruoholahti. Tavallisesti avustaja etsii kaupan
