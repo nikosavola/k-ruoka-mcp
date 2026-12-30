@@ -204,9 +204,18 @@ Osa työkaluista toimii yllättävästi.
 Virheet palautetaan tavallisina työkalun tuloksina, joissa on `isError`-merkintä. Viesti
 kertoo mallille, mitä tehdä seuraavaksi, esimerkiksi ajaa `login` uudelleen.
 
+### Päivitys versiosta 0.2 versioon 0.3
+
+Päivitä työkaluluettelo ja avustajan tallennetut ohjeet ennen ensimmäistä ostoskorin muutosta. Vanhat työkalunimet poistuvat käytöstä.
+
+- Käytä yksittäisiin hakuihin ja `search_products_batch`-kutsujen tilalla työkalua `search_products`. Anna yhdellekin hakusanalle `{"queries":[{"query":"kahvi"}]}`. Hakutulokset löytyvät kentästä `results.kahvi.results`.
+- Korvaa `add_to_cart_batch` työkalulla `ensure_cart_items`, kun haluat varmistaa vähimmäismäärät. Tarkista `verifiedEans`, `unverifiedEans` ja `stoppedReason` ennen uutta yritystä.
+- Korvaa `add_to_cart`, `update_cart_item` ja `remove_from_cart` työkalulla `set_cart_item`. Anna aina tarkka kokonaismäärä. Poista tuote antamalla sen `item_id` ja määräksi nolla.
+- Vertaile pakkausten hintoja työkalulla `compare_packages` ja etsi usein ostettuja tuotteita työkalulla `get_recurring_products`. Kumpikaan ei muuta ostoskoria.
+
 ### Tuotehaku ja ostoskorin muutokset
 
-MCP-versiosta 2025-06-18 alkaen onnistuneen kutsun tulos luetaan `structuredContent`-kentästä. Lyhyt tekstiviite estää välityspalvelinta toistamasta JSON-tulosta. Vanhemmat versiot saavat JSON-tuloksen tekstinä. Virheet palautetaan tekstinä. Päivitä työkaluluettelo ja avustajan ohjeet. Parametrien nimet ovat muotoa snake_case ja tulosten kentät muotoa camelCase.
+MCP-versiosta 2025-06-18 alkaen onnistuneen kutsun tulos luetaan `structuredContent`-kentästä. Lyhyt tekstiviite estää välityspalvelinta toistamasta JSON-tulosta. Vanhemmat versiot saavat JSON-tuloksen tekstinä. Virheet palautetaan tekstinä. Parametrien nimet ovat muotoa snake_case ja tulosten kentät muotoa camelCase.
 
 - `search_products` hyväksyy yhdestä kahdeksaan eri hakua, esimerkiksi `{"queries":[{"query":"jauheliha"},{"query":"tomaattimurska","quantity":2,"offers_only":true}]}`. Hakujen tulosrajat saavat olla yhteensä enintään 50. Toista vain kentässä `unfinishedQueries` mainitut haut.
 - `set_cart_item` asettaa tarkan määrän. Anna joko `ean` ja positiivinen määrä tai koririvin `item_id` ja uusi määrä. Jälkimmäinen säilyttää yksikön oletuksena. Nolla poistaa rivin.
