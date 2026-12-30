@@ -140,6 +140,7 @@ expected = sorted([
     "search_stores",
     "get_personal_offers",
     "get_order",
+    "get_recurring_products",
     "get_shopping_list",
     "get_store_offers",
     "list_orders",

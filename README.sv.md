@@ -169,6 +169,7 @@ För fjärrklienter, se [Streamable HTTP i den engelska guiden](README.md#remote
 | `get_personal_offers(store_id?)` | Visar dina OmaPlussa-förmåner. |
 | `list_shopping_lists(store_id?)` | Visar sparade inköpslistor med `listId` och antal rader. |
 | `get_shopping_list(list_id, store_id?)` | Visar en inköpslista utan att ändra listan eller varukorgen. |
+| `get_recurring_products(store_id?)` | Visar styckevaror som köpts i minst tre beställningar. Av de tolv senaste beställningarna används upp till fem levererade från butiken. Typiskt antal är den lägre medianen. Kontrollera tillgänglighet och varukorg före köp. Listan hämtas alltid på nytt. Orderuppgifter kan återanvändas ur minnet i 15 minuter. |
 | `list_orders(offset?, limit?)` | Visar dina tidigare webbeställningar, nyaste först. |
 | `get_order(order_id?)` | Visar en tidigare beställning med varor, eller den senaste. |
 | `auth_status(store_id?)` | Visar om den sparade sessionen fortfarande är inloggad. |
