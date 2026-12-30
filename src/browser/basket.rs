@@ -131,11 +131,11 @@ impl<'a> Cart<'a> {
                 // point of this check.
                 format!(
                     "K-Ruoka has no product with EAN {ean}. It was added to the cart as \
-                     \"Unknown product\" and could not be removed again -- call \
-                     remove_from_cart with item_id={item_id}."
+                     \"Unknown product\" and could not be removed again. Remove it using item_id={item_id}."
                 )
             }));
         }
+        confirm_line(added, amount, unit)?;
         Ok(basket)
     }
 
@@ -162,13 +162,16 @@ impl<'a> Cart<'a> {
         }
         let basket = self.active(store_id).await?;
         let item = find_item(&basket, item_id)?;
-        let unit = unit.unwrap_or(&item.amount_info.unit).to_string();
+        let unit = unit.unwrap_or(&item.amount_info.unit);
         let event = BasketEvent::SetItemAmount {
             item_id: item_id.to_string(),
-            value: AmountInfo { amount, unit },
+            value: AmountInfo {
+                amount,
+                unit: unit.to_owned(),
+            },
         };
         let after = self.apply(&basket.id, &[event]).await?;
-        confirm_amount(&after, item_id, amount)?;
+        confirm_amount(&after, item_id, amount, unit)?;
         Ok(after)
     }
 
@@ -253,7 +256,7 @@ const MAX_AMOUNT: f64 = 999.0;
 /// item. K-Ruoka then answers 200 and changes nothing -- reinstating precisely the
 /// silent no-op `find_item` exists to prevent, just through a two-call interleaving
 /// instead of a typo. The response carries the basket, so checking costs nothing.
-fn confirm_amount(after: &Basket, item_id: &str, wanted: f64) -> Result<(), ApiError> {
+fn confirm_amount(after: &Basket, item_id: &str, wanted: f64, unit: &str) -> Result<(), ApiError> {
     let Some(item) = after.items.iter().find(|i| i.id == item_id) else {
         // Requesting 0 *is* the documented spelling of remove, so absence is success.
         if wanted == 0.0 {
@@ -270,6 +273,17 @@ fn confirm_amount(after: &Basket, item_id: &str, wanted: f64) -> Result<(), ApiE
             "asked K-Ruoka to remove item {item_id} (amount 0) but it is still in the \
              cart it returned, with amount {}.",
             item.amount_info.amount
+        )));
+    }
+    confirm_line(item, wanted, unit)
+}
+
+fn confirm_line(item: &BasketItem, wanted: f64, unit: &str) -> Result<(), ApiError> {
+    let item_id = &item.id;
+    if item.amount_info.unit != unit {
+        return Err(ApiError::Other(anyhow::anyhow!(
+            "Requested {unit} for item {item_id}, but the cart shows {}. Check get_cart before retrying.",
+            item.amount_info.unit
         )));
     }
     let got = item.amount_info.amount;
@@ -357,8 +371,9 @@ mod tests {
     #[test]
     fn a_set_amount_that_changed_nothing_is_not_a_success() {
         let unchanged = basket_with_amounts(&[("abc", 2.0)]);
-        assert!(confirm_amount(&unchanged, "abc", 5.0).is_err());
-        assert!(confirm_amount(&unchanged, "abc", 2.0).is_ok());
+        assert!(confirm_amount(&unchanged, "abc", 5.0, "kpl").is_err());
+        assert!(confirm_amount(&unchanged, "abc", 2.0, "kg").is_err());
+        assert!(confirm_amount(&unchanged, "abc", 2.0, "kpl").is_ok());
     }
 
     /// K-Ruoka clamps at 999 and the returned cart shows the truth, so a clamped
@@ -366,22 +381,22 @@ mod tests {
     #[test]
     fn the_999_clamp_is_not_treated_as_a_discrepancy() {
         let clamped = basket_with_amounts(&[("abc", 999.0)]);
-        assert!(confirm_amount(&clamped, "abc", 1e9).is_ok());
-        assert!(confirm_amount(&clamped, "abc", 998.0).is_err());
+        assert!(confirm_amount(&clamped, "abc", 1e9, "kpl").is_ok());
+        assert!(confirm_amount(&clamped, "abc", 998.0, "kpl").is_err());
     }
 
     /// Amount 0 is the documented spelling of remove, so absence is the success case
     /// and presence is the failure -- the opposite of every other amount.
     #[test]
     fn amount_zero_succeeds_only_when_the_item_is_gone() {
-        assert!(confirm_amount(&basket_with_amounts(&[]), "abc", 0.0).is_ok());
-        assert!(confirm_amount(&basket_with_amounts(&[("abc", 1.0)]), "abc", 0.0).is_err());
+        assert!(confirm_amount(&basket_with_amounts(&[]), "abc", 0.0, "kpl").is_ok());
+        assert!(confirm_amount(&basket_with_amounts(&[("abc", 1.0)]), "abc", 0.0, "kpl").is_err());
     }
 
     /// An item vanishing under a non-zero set is a concurrent removal, not a success.
     #[test]
     fn a_vanished_item_fails_a_non_zero_set() {
-        assert!(confirm_amount(&basket_with_amounts(&[]), "abc", 3.0).is_err());
+        assert!(confirm_amount(&basket_with_amounts(&[]), "abc", 3.0, "kpl").is_err());
     }
 
     #[test]
