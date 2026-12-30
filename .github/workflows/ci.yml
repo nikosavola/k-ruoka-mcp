@@ -50,10 +50,14 @@ jobs:
       - name: Summary
         run: just coverage
 
-      # These only read files the two steps above already wrote, to unrelated services --
-      # none needs another to finish first. A reporting hiccup shouldn't fail a run whose
-      # tests and coverage passed, hence fail_ci_if_error/fail-on-error: false throughout.
       - parallel:
+          - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+            with:
+              name: rust-coverage
+              path: coverage.xml
+              if-no-files-found: error
+              retention-days: 1
+
           - name: Upload code coverage to Codecov
             uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
             with:
@@ -132,6 +136,7 @@ jobs:
 
   sonarqube:
     name: SonarQube
+    needs: coverage
     # A fork PR gets no OIDC token, so the auth step could not run there.
     if: >-
       github.event_name != 'pull_request' ||
@@ -145,6 +150,9 @@ jobs:
         with:
           fetch-depth: 0 # shallow clones reduce the relevancy of blame-based analysis
           persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: rust-coverage
       # Trades the job's OIDC token for a short-lived SonarQube token, exported as SONAR_TOKEN.
       - uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2
       - name: SonarQube Scan
@@ -153,6 +161,9 @@ jobs:
           args: >
             -Dsonar.projectKey=nikosavola_k-ruoka-mcp
             -Dsonar.organization=nikosavola
+            -Dsonar.tests=tests
+            -Dsonar.exclusions=tests/**
+            -Dsonar.rust.cobertura.reportPaths=coverage.xml
 
   # Same hooks as local `prek install`, for PRs from anyone who skipped it. Skips
   # cargo-test since coverage/cross-platform already run it.
